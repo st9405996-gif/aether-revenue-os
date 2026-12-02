@@ -17,7 +17,7 @@ type Resource = "companies" | "contacts" | "leads" | "deals" | "activities" | "t
 
 const app = new Hono<AppEnv>();
 
-function jsonError(message: string, status: 400 | 401 | 403 | 404 | 500 | 503) {
+function jsonError(message: string, status: 400 | 401 | 403 | 404 | 409 | 500 | 503) {
   return new Response(JSON.stringify({ error: message }), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" }
@@ -568,12 +568,13 @@ app.post("/api/suppressions", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can manage suppressions.",403);
   const body=await c.req.json<unknown>().catch(()=>null),email=isRecord(body)?safeEmail(body.email):null;
-  if(!email) return jsonError("A valid email address is required.",400);
+  if(!email || !isRecord(body)) return jsonError("A valid email address is required.",400);
+  const reason=textValue(body.reason,500) ?? "manual opt-out";
   const now=new Date().toISOString();
   await c.env.DB.prepare("INSERT OR IGNORE INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,?,?,?)")
-    .bind(crypto.randomUUID(),email,textValue(body.reason,500) ?? "manual opt-out","manual",identity.email,now).run();
+    .bind(crypto.randomUUID(),email,reason,"manual",identity.email,now).run();
   await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'suppression',?,?,?)")
-    .bind(crypto.randomUUID(),identity.email,"suppression.added",email,JSON.stringify({reason:textValue(body.reason,500) ?? "manual opt-out"}),now).run();
+    .bind(crypto.randomUUID(),identity.email,"suppression.added",email,JSON.stringify({reason}),now).run();
   return c.json({email,suppressed:true},201);
 });
 
