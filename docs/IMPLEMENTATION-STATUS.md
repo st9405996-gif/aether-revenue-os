@@ -2,7 +2,7 @@
 
 **Reviewed:** 2026-12-03  
 **Reference:** AETHER Revenue OS PRD v1.0  
-**Status:** Core workflow code merged and schema applied; production dashboard deployment and integration runtime checks still pending. Not yet initial-release ready.
+**Status:** Core workflow code merged and prospecting/schedule schemas applied; latest dashboard/API changes are being CI-verified. Production deployment and Mailflare runtime configuration remain pending. Not yet initial-release ready.
 
 ## Verified infrastructure
 
@@ -15,7 +15,7 @@
 - Existing production website, Mailflare, Sellbird and outreach AI Workers were not modified.
 - PR #11 (AETHER business context) was merged after CI passed.
 - PR #12 (core workflow APIs and dashboard screens) was merged after dashboard build and API/dashboard type-check passed; main-branch CI also passed.
-- Migration 0004 (research, campaigns, email/social drafts, events, suppressions and unique company-domain index) was applied to the dedicated D1 and all six new tables plus the unique index were verified.
+- Migrations 0004 (research, campaigns, email/social drafts, events, suppressions and unique company-domain index), 0005 (prospecting results and email schedules) and 0006 (Mailflare message tracking columns) were applied to the dedicated D1.
 
 ## Module-by-module
 
@@ -34,7 +34,7 @@
 | Integrations | Mailflare contract documented; existing AI Worker source inspected read-only | Runtime auth verification and server-side adapters; verify credentials without exposing secret values |
 | Settings | Static operational notes and Markets & Locations settings | Integration controls, user/role management, security configuration UI |
 
-## Prospecting and scheduling branch (not yet merged/deployed)\n- Branch `feat/sellbird-style-prospecting-scheduler` adds OpenStreetMap discovery, homepage research with Workers AI, source-backed CRM import and individually approved email schedule records.\n- Migration 0005 is required before these endpoints work.\n- OpenStreetMap coverage is incomplete; no Google Search or Maps provider is connected.\n- Scheduled email records are queued only; no email is sent until the Mailflare adapter and scheduled executor are implemented and enabled.\n- See `docs/PROSPECTING-AND-SCHEDULING.md`.\n\n## Existing integration findings
+## Prospecting and scheduling (merged; runtime configuration pending)\n- PR #13 merged OpenStreetMap discovery, homepage research with Workers AI, source-backed CRM import and approved email scheduling controls.\n- Migrations 0005 and 0006 were applied and verified in the dedicated D1.\n- OpenStreetMap coverage is incomplete; no Google Search or Maps provider is connected.\n- Mailflare adapter submits an individually approved draft with `scheduledAt` only when the dedicated credentials and explicit enable flag are configured. No automatic sends occur while disabled.\n- See `docs/PROSPECTING-AND-SCHEDULING.md`.\n\n## Existing integration findings
 
 ### Mailflare
 - Deployed source-level contract is documented in docs/INTEGRATIONS.md.
