@@ -222,7 +222,8 @@ function App() {
             <div><div className="eyebrow">CUSTOMER RELATIONSHIP MANAGEMENT</div><h2>{resourceLabels[resource]}</h2></div>
             {canWrite && resource !== "activities" && <button className="primary-button" onClick={() => openForm(resource as FormKind)}>+ Add {resource.slice(0, -1)}</button>}
           </div>
-          {resource === "leads" && <p className="muted-note">Source-backed lead register: add companies found through verified public sources and include the exact source URL. Automated public-web discovery is not connected yet; duplicate company domains are blocked.</p>}\n          <div className="resource-tabs">
+          {resource === "leads" && <p className="muted-note">Source-backed lead register: add companies found through verified public sources and include the exact source URL. Automated public-web discovery is not connected yet; duplicate company domains are blocked.</p>}
+          <div className="resource-tabs">
             {(Object.keys(resourceLabels) as Resource[]).map((key) => <button key={key} className={resource === key ? "selected" : ""} onClick={() => { setResource(key); setNotice(""); setLoadError(""); }}>{resourceLabels[key]}</button>)}
           </div>
           {notice && <p className="success-message" role="status">{notice}</p>}
