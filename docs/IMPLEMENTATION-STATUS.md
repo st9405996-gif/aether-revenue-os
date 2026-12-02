@@ -22,10 +22,10 @@
 | PRD module | Current state | Remaining work |
 |---|---|---|
 | Dashboard / private access | Deployed; private Access gate and API auth present | Verify live browser session and every protected route; improve overview metrics |
-| Lead discovery | Manual CRM lead creation and market targeting exist | No live public-source discovery provider. Add source-backed discovery/import only after a provider is selected and verified |
-| Company research | Workers AI can analyze operator-supplied information; research reports can be stored in PR #12 | No autonomous web research/source retrieval; source verification and evidence parsing remain manual |
+| Lead discovery | PR #13 branch adds OpenStreetMap city/industry discovery and source-backed import | Coverage is incomplete; additional permitted search provider and UI/runtime tests pending |
+| Company research | PR #13 branch adds public HTTPS homepage extraction and Workers AI evidence-based summary | Multi-page crawl, decision-maker extraction and runtime tests pending |
 | CRM | Company/contact/lead/deal/activity/task list + create APIs and UI | Update/archive flows, robust duplicate detection, full pipeline stage editor, search/filter and suppression-aware contact lifecycle |
-| Email Studio | Draft persistence and approval-request flow merged; database migration 0004 applied | Mailflare adapter, dedicated scoped key, authenticated read-only runtime test, approved send executor, idempotency and event reconciliation are not complete |
+| Email Studio | Draft persistence and approval flow merged; PR #13 branch adds schedule records for individually approved drafts | Mailflare adapter, Cron Trigger, scheduled send executor, dedicated scoped key, idempotency and runtime verification are not complete; schedules do not send yet |
 | Campaigns | Campaign create/list merged; database migration 0004 applied | Membership/recipient selection, campaign progress and performance tracking |
 | Social Studio | Platform-specific drafts and approval review merged; database migration 0004 applied | Platform OAuth/API adapters, media management, publishing and performance APIs; publishing remains disabled |
 | Content Calendar | Displays saved social posts with proposed dates; database migration 0004 applied | Calendar grid, editing/rescheduling and timezone handling |
@@ -34,7 +34,7 @@
 | Integrations | Mailflare contract documented; existing AI Worker source inspected read-only | Runtime auth verification and server-side adapters; verify credentials without exposing secret values |
 | Settings | Static operational notes and Markets & Locations settings | Integration controls, user/role management, security configuration UI |
 
-## Existing integration findings
+## Prospecting and scheduling branch (not yet merged/deployed)\n- Branch `feat/sellbird-style-prospecting-scheduler` adds OpenStreetMap discovery, homepage research with Workers AI, source-backed CRM import and individually approved email schedule records.\n- Migration 0005 is required before these endpoints work.\n- OpenStreetMap coverage is incomplete; no Google Search or Maps provider is connected.\n- Scheduled email records are queued only; no email is sent until the Mailflare adapter and scheduled executor are implemented and enabled.\n- See `docs/PROSPECTING-AND-SCHEDULING.md`.\n\n## Existing integration findings
 
 ### Mailflare
 - Deployed source-level contract is documented in docs/INTEGRATIONS.md.
