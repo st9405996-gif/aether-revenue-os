@@ -412,6 +412,28 @@ function safeEmail(value: unknown): string | null {
   return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) ? email : null;
 }
 
+
+app.get("/api/campaigns", async (c) => {
+  const rows=await c.env.DB.prepare("SELECT * FROM campaigns ORDER BY updated_at DESC LIMIT 100").all();
+  return c.json({campaigns:rows.results ?? []});
+});
+
+app.post("/api/campaigns", async (c) => {
+  const identity=c.get("identity");
+  if(!writeRoles.includes(identity.role)) return jsonError("Write access required.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!textValue(body.name,160)||!validEnum(body.channel,["email","linkedin","facebook","instagram","youtube"]))
+    return jsonError("Campaign name and supported channel are required.",400);
+  const id=crypto.randomUUID(),now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO campaigns (id,name,channel,market,status,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,'draft',?,?,?,?)")
+      .bind(id,textValue(body.name,160),body.channel,textValue(body.market,80),textValue(body.notes,1000),identity.email,now,now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'campaign',?,?,?)")
+      .bind(crypto.randomUUID(),identity.email,"campaign.created",id,JSON.stringify({channel:body.channel}),now)
+  ]);
+  return c.json({id,status:"draft"},201);
+});
+
 app.get("/api/research-reports", async (c) => {
   const rows = await c.env.DB.prepare(
     "SELECT r.*, co.name AS company_name FROM research_reports r LEFT JOIN companies co ON co.id = r.company_id ORDER BY r.created_at DESC LIMIT 100"
