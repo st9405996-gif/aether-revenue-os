@@ -65,7 +65,7 @@ const formFields: Record<FormKind, { name: string; label: string; type?: string;
 
 function App() {
   const [api, setApi] = useState<ApiState>({ status: "checking" });
-  const [activeSection, setActiveSection] = useState<"overview" | "crm" | "markets" | "ai" | "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings">("overview");
+  const [activeSection, setActiveSection] = useState<"overview" | "crm" | "markets" | "ai" | "prospecting" | "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings">("overview");
   const [resource, setResource] = useState<Resource>("companies");
   const [records, setRecords] = useState<Partial<Record<Resource, Row[]>>>({});
   const [loading, setLoading] = useState(false);
@@ -179,7 +179,8 @@ function App() {
         <div className="brand">AETHER <span>REVENUE OS</span></div>
         <nav aria-label="Main navigation">
           <a className={activeSection === "overview" ? "active" : ""} href="#overview" onClick={() => setActiveSection("overview")}>Overview</a>
-          <a href="#leads" onClick={() => { setActiveSection("crm"); setResource("leads"); }}>Lead Discovery</a>
+          <a href="#prospecting" className={activeSection === "prospecting" ? "active" : ""} onClick={() => setActiveSection("prospecting")}>Company Discovery</a>
+          <a href="#leads" onClick={() => { setActiveSection("crm"); setResource("leads"); }}>Lead Discovery / CRM</a>
           <a className={activeSection === "markets" ? "active" : ""} href="#markets" onClick={() => setActiveSection("markets")}>Markets & Locations</a>
           <a className={activeSection === "crm" ? "active" : ""} href="#crm" onClick={() => setActiveSection("crm")}>CRM</a>
           <a className={activeSection === "ai" ? "active" : ""} href="#research" onClick={() => setActiveSection("ai")}>AI Research & Drafts</a><a className={activeSection === "email" ? "active" : ""} href="#email" onClick={() => setActiveSection("email")}>Email Studio</a>
@@ -231,7 +232,7 @@ function App() {
 
         {activeSection === "ai" && <AiStudio canUse={api.status === "connected" && api.identity.role !== "viewer"} />}
 
-        {["email","campaigns","social","calendar","analytics","approvals","activity","integrations","settings"].includes(activeSection) && api.status === "connected" && <Workspaces section={activeSection as "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings"} role={api.identity.role} />}
+        {["prospecting","email","campaigns","social","calendar","analytics","approvals","activity","integrations","settings"].includes(activeSection) && api.status === "connected" && <Workspaces section={activeSection as "prospecting" | "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings"} role={api.identity.role} />}
 
         {activeSection === "crm" && <section className="panel crm-panel">
           <div className="section-head crm-heading">
