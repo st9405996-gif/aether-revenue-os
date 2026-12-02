@@ -297,6 +297,112 @@ app.post("/api/crm/:resource", async (c) => {
   return c.json({ id, resource, status: "created" }, 201);
 });
 
+
+const marketAdminRoles: Role[] = ["owner", "admin"];
+function validLocations(value: unknown): value is {
+  mode: "all" | "selected";
+  regions: string[];
+  cities: string[];
+  excludedRegions: string[];
+  excludedCities: string[];
+} {
+  if (!isRecord(value) || !["all", "selected"].includes(String(value.mode))) return false;
+  return ["regions", "cities", "excludedRegions", "excludedCities"].every((key) =>
+    Array.isArray(value[key]) && (value[key] as unknown[]).length <= 200 &&
+    (value[key] as unknown[]).every((item) => typeof item === "string" && item.trim().length <= 120)
+  );
+}
+
+app.get("/api/markets", async (c) => {
+  const [settings, markets] = await Promise.all([
+    c.env.DB.prepare("SELECT quota_mode, combined_daily_target, updated_at FROM market_settings WHERE id = 'default'").first(),
+    c.env.DB.prepare("SELECT country_code, country_name, enabled, daily_target, min_daily_target, max_daily_target, locations_json, industries_json, timezone, created_at, updated_at FROM market_targets ORDER BY country_name").all()
+  ]);
+  return c.json({
+    settings: settings ?? { quota_mode: "combined", combined_daily_target: 100 },
+    markets: (markets.results ?? []).map((row: Record<string, unknown>) => ({
+      ...row,
+      locations: JSON.parse(String(row.locations_json ?? "{}")),
+      industries: JSON.parse(String(row.industries_json ?? "[]"))
+    }))
+  });
+});
+
+app.put("/api/markets/settings", async (c) => {
+  const identity = c.get("identity");
+  if (!marketAdminRoles.includes(identity.role)) return jsonError("Only owners and admins can change market settings.", 403);
+  const body = await c.req.json<unknown>().catch(() => null);
+  if (!isRecord(body) || !validEnum(body.quota_mode, ["combined", "per_country"]) ||
+      !Number.isInteger(body.combined_daily_target) || Number(body.combined_daily_target) < 0 ||
+      Number(body.combined_daily_target) > 100000) {
+    return jsonError("Provide quota_mode and a combined_daily_target from 0 to 100000.", 400);
+  }
+  const now = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE market_settings SET quota_mode = ?, combined_daily_target = ?, updated_at = ? WHERE id = 'default'")
+      .bind(body.quota_mode, body.combined_daily_target, now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id, actor_email, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'markets.settings.updated', 'market_settings', 'default', ?, ?)")
+      .bind(crypto.randomUUID(), identity.email, JSON.stringify({ quota_mode: body.quota_mode, combined_daily_target: body.combined_daily_target }), now)
+  ]);
+  return c.json({ status: "updated" });
+});
+
+app.post("/api/markets", async (c) => {
+  const identity = c.get("identity");
+  if (!marketAdminRoles.includes(identity.role)) return jsonError("Only owners and admins can add target markets.", 403);
+  const body = await c.req.json<unknown>().catch(() => null);
+  if (!isRecord(body) || typeof body.country_code !== "string" ||
+      !/^[A-Z]{2}$/.test(body.country_code) || !textValue(body.country_name, 120) ||
+      !Number.isInteger(body.daily_target) || Number(body.daily_target) < 0 ||
+      !Number.isInteger(body.min_daily_target ?? 0) || Number(body.min_daily_target ?? 0) < 0 ||
+      !Number.isInteger(body.max_daily_target ?? 0) || Number(body.max_daily_target ?? 0) < 0 ||
+      !validLocations(body.locations ?? { mode: "all", regions: [], cities: [], excludedRegions: [], excludedCities: [] }) ||
+      (body.industries !== undefined && (!Array.isArray(body.industries) || body.industries.length > 100 || !body.industries.every((v) => typeof v === "string" && v.length <= 120)))) {
+    return jsonError("Invalid market. Use ISO alpha-2 country code, name, non-negative quota and valid locations.", 400);
+  }
+  const max = Number(body.max_daily_target ?? 0);
+  const min = Number(body.min_daily_target ?? 0);
+  if (max > 0 && max < min) return jsonError("Maximum quota cannot be lower than minimum quota.", 400);
+  const now = new Date().toISOString();
+  const locations = body.locations ?? { mode: "all", regions: [], cities: [], excludedRegions: [], excludedCities: [] };
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO market_targets (country_code, country_name, enabled, daily_target, min_daily_target, max_daily_target, locations_json, industries_json, timezone, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(body.country_code, textValue(body.country_name, 120), body.enabled === false ? 0 : 1, body.daily_target, min, max, JSON.stringify(locations), JSON.stringify(body.industries ?? []), textValue(body.timezone, 80), identity.email, now, now),
+      c.env.DB.prepare("INSERT INTO audit_logs (id, actor_email, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'markets.country.created', 'market', ?, ?, ?)")
+        .bind(crypto.randomUUID(), identity.email, body.country_code, JSON.stringify({ country_name: body.country_name, daily_target: body.daily_target }), now)
+    ]);
+  } catch {
+    return jsonError("Market already exists or could not be saved.", 400);
+  }
+  return c.json({ status: "created", country_code: body.country_code }, 201);
+});
+
+app.put("/api/markets/:countryCode", async (c) => {
+  const identity = c.get("identity");
+  if (!marketAdminRoles.includes(identity.role)) return jsonError("Only owners and admins can update target markets.", 403);
+  const code = c.req.param("countryCode").toUpperCase();
+  const body = await c.req.json<unknown>().catch(() => null);
+  if (!/^[A-Z]{2}$/.test(code) || !isRecord(body) || !textValue(body.country_name, 120) ||
+      !Number.isInteger(body.daily_target) || Number(body.daily_target) < 0 ||
+      !Number.isInteger(body.min_daily_target ?? 0) || Number(body.min_daily_target ?? 0) < 0 ||
+      !Number.isInteger(body.max_daily_target ?? 0) || Number(body.max_daily_target ?? 0) < 0 ||
+      !validLocations(body.locations) ||
+      (body.industries !== undefined && (!Array.isArray(body.industries) || body.industries.length > 100 || !body.industries.every((v) => typeof v === "string" && v.length <= 120)))) {
+    return jsonError("Invalid market update.", 400);
+  }
+  const max = Number(body.max_daily_target ?? 0);
+  const min = Number(body.min_daily_target ?? 0);
+  if (max > 0 && max < min) return jsonError("Maximum quota cannot be lower than minimum quota.", 400);
+  const now = new Date().toISOString();
+  const result = await c.env.DB.prepare("UPDATE market_targets SET country_name = ?, enabled = ?, daily_target = ?, min_daily_target = ?, max_daily_target = ?, locations_json = ?, industries_json = ?, timezone = ?, updated_at = ? WHERE country_code = ?")
+    .bind(textValue(body.country_name, 120), body.enabled === false ? 0 : 1, body.daily_target, min, max, JSON.stringify(body.locations), JSON.stringify(body.industries ?? []), textValue(body.timezone, 80), now, code).run();
+  if (!result.meta.changes) return jsonError("Market not found.", 404);
+  await c.env.DB.prepare("INSERT INTO audit_logs (id, actor_email, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'markets.country.updated', 'market', ?, ?, ?)")
+    .bind(crypto.randomUUID(), identity.email, code, JSON.stringify({ daily_target: body.daily_target, enabled: body.enabled !== false }), now).run();
+  return c.json({ status: "updated", country_code: code });
+});
+
 app.notFound((c) => c.json({ error: "Not found" }, 404));
 app.onError((error, c) => {
   console.error("Revenue OS API error", error.message);
