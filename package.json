@@ -1,0 +1,11 @@
+{
+  "name": "aether-revenue-os",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["apps/dashboard", "workers/api"],
+  "scripts": {
+    "build": "npm run build --workspace @aether/dashboard",
+    "typecheck": "npm run typecheck --workspace @aether/api && npm run typecheck --workspace @aether/dashboard"
+  }
+}
