@@ -206,7 +206,7 @@ function App() {
         {activeSection === "crm" && <section className="panel crm-panel">
           <div className="section-head crm-heading">
             <div><div className="eyebrow">CUSTOMER RELATIONSHIP MANAGEMENT</div><h2>{resourceLabels[resource]}</h2></div>
-            {canWrite && <button className="primary-button" onClick={() => openForm(resource === "activities" ? "tasks" : resource as FormKind)}>+ Add {resource === "activities" ? "task" : resource.slice(0, -1)}</button>}
+            {canWrite && resource !== "activities" && <button className="primary-button" onClick={() => openForm(resource as FormKind)}>+ Add {resource.slice(0, -1)}</button>}
           </div>
           <div className="resource-tabs">
             {(Object.keys(resourceLabels) as Resource[]).map((key) => <button key={key} className={resource === key ? "selected" : ""} onClick={() => { setResource(key); setNotice(""); setLoadError(""); }}>{resourceLabels[key]}</button>)}
