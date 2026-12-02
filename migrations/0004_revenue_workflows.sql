@@ -84,3 +84,5 @@ CREATE TABLE IF NOT EXISTS suppression_list (
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_unique_domain ON companies(lower(domain)) WHERE domain IS NOT NULL AND trim(domain) <> '';
