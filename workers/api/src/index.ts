@@ -10,6 +10,10 @@ interface Env {
   CF_ACCESS_AUD: string;
   ALLOWED_EMAILS: string;
   OWNER_EMAIL?: string;
+  MAILFLARE_BASE_URL?: string;
+  MAILFLARE_API_TOKEN?: string;
+  MAILFLARE_MAILBOX_ID?: string;
+  MAILFLARE_SENDING_ENABLED?: string;
 }
 type Identity = { email: string; role: Role };
 type AppEnv = { Bindings: Env; Variables: { identity: Identity } };
@@ -781,31 +785,58 @@ app.post("/api/prospecting/:id/import", async (c) => {
 });
 app.get("/api/email-schedules", async (c) => {
   const rows=await c.env.DB.prepare("SELECT s.id,s.email_draft_id,s.scheduled_at,s.timezone,s.status,s.created_at,d.recipient_email,d.subject,d.status AS draft_status FROM email_schedules s JOIN email_drafts d ON d.id=s.email_draft_id ORDER BY s.scheduled_at ASC LIMIT 100").all();
-  return c.json({schedules:rows.results??[],sending_enabled:false,notice:"Mailflare execution is not yet configured."});
+  return c.json({schedules:rows.results??[],sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true",notice:c.env.MAILFLARE_SENDING_ENABLED==="true"?"Mailflare scheduled sending is enabled for individually approved drafts.":"Mailflare scheduled sending is disabled until an owner configures the dedicated integration."});
 });
 app.post("/api/email-drafts/:id/schedule", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can schedule approved drafts.",403);
+  if(c.env.MAILFLARE_SENDING_ENABLED!=="true"||!c.env.MAILFLARE_BASE_URL||!c.env.MAILFLARE_API_TOKEN||!c.env.MAILFLARE_MAILBOX_ID)
+    return jsonError("Mailflare scheduled sending is not configured or is disabled. A dedicated send-scoped API key, base URL, mailbox ID and owner enablement are required.",503);
+  let base:URL;
+  try { base=new URL(c.env.MAILFLARE_BASE_URL); if(base.protocol!=="https:") throw new Error("https required"); }
+  catch { return jsonError("Mailflare base URL must be a valid HTTPS URL.",503); }
   const id=c.req.param("id"),body=await c.req.json<unknown>().catch(()=>null);
   if(!isRecord(body)||typeof body.scheduled_at!=="string") return jsonError("Provide scheduled_at as an ISO timestamp.",400);
   const scheduledAt=new Date(body.scheduled_at);
-  if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+300000) return jsonError("Schedule time must be at least five minutes in the future.",400);
-  const draft=await c.env.DB.prepare("SELECT id,status,recipient_email FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string;recipient_email:string|null}>();
+  if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+5*60*1000) return jsonError("Schedule time must be at least five minutes in the future.",400);
+  const draft=await c.env.DB.prepare("SELECT id,status,recipient_email,sender_email,subject,body_text FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string;recipient_email:string|null;sender_email:string|null;subject:string;body_text:string}>();
   if(!draft) return jsonError("Email draft not found.",404);
   if(draft.status!=="approved") return jsonError("Only individually approved drafts can be scheduled.",403);
-  if(!draft.recipient_email) return jsonError("Draft needs a recipient email.",400);
+  if(!draft.recipient_email||!draft.sender_email) return jsonError("Draft needs both a verified recipient and sender address.",400);
   const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE").bind(draft.recipient_email).first();
   if(suppressed) return jsonError("Recipient is suppressed.",403);
   const now=new Date().toISOString(),scheduleId=crypto.randomUUID();
   try {
-    await c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'queued',?,?,?)")
-        .bind(scheduleId,id,scheduledAt.toISOString(),textValue(body.timezone,80)??"UTC",identity.email,now,now),
-      c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'email.schedule.created','email_draft',?,?,?)")
-        .bind(crypto.randomUUID(),identity.email,id,JSON.stringify({scheduled_at:scheduledAt.toISOString()}),now)
-    ]);
+    await c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'queued',?,?,?)")
+      .bind(scheduleId,id,scheduledAt.toISOString(),textValue(body.timezone,80)??"UTC",identity.email,now,now).run();
   } catch { return jsonError("This draft already has a schedule or could not be queued.",409); }
-  return c.json({schedule_id:scheduleId,status:"queued",scheduled_at:scheduledAt.toISOString(),sending_enabled:false,notice:"Queued only. No email will be sent until the Mailflare send adapter is implemented, configured and explicitly enabled."},201);
+  try {
+    const response=await fetch(new URL("/api/v1/send",base),{
+      method:"POST",headers:{"Authorization":"Bearer "+c.env.MAILFLARE_API_TOKEN,"Content-Type":"application/json","Accept":"application/json"},
+      body:JSON.stringify({from:draft.sender_email,to:draft.recipient_email,subject:draft.subject,text:draft.body_text,mailboxId:c.env.MAILFLARE_MAILBOX_ID,scheduledAt:scheduledAt.toISOString()}),
+      signal:AbortSignal.timeout(15000)
+    });
+    const payload=await response.json().catch(()=>({})) as {messageId?:string;scheduled?:boolean;scheduledAt?:string;error?:string};
+    if(!response.ok||!payload.messageId||payload.scheduled!==true){
+      await c.env.DB.prepare("UPDATE email_schedules SET status='failed',provider_response_json=?,updated_at=? WHERE id=?")
+        .bind(JSON.stringify({http_status:response.status,provider_error:typeof payload.error==="string"?payload.error.slice(0,300):"Mailflare did not confirm a scheduled message"}),new Date().toISOString(),scheduleId).run();
+      return jsonError("Mailflare did not confirm the scheduled message. Check the provider response before retrying.",502);
+    }
+    const completedAt=new Date().toISOString();
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE email_schedules SET status='ready',provider_message_id=?,provider_response_json=?,updated_at=? WHERE id=?")
+        .bind(payload.messageId,JSON.stringify({scheduled:true,scheduledAt:payload.scheduledAt??scheduledAt.toISOString()}),completedAt,scheduleId),
+      c.env.DB.prepare("UPDATE email_drafts SET provider_message_id=?,updated_at=? WHERE id=?").bind(payload.messageId,completedAt,id),
+      c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'email.schedule.submitted','email_draft',?,?,?)")
+        .bind(crypto.randomUUID(),identity.email,id,JSON.stringify({schedule_id:scheduleId,provider:"Mailflare",provider_message_id:payload.messageId,scheduled_at:scheduledAt.toISOString()}),completedAt)
+    ]);
+    return c.json({schedule_id:scheduleId,status:"scheduled",scheduled_at:scheduledAt.toISOString(),provider_message_id:payload.messageId,sending_enabled:true},201);
+  } catch(error) {
+    await c.env.DB.prepare("UPDATE email_schedules SET status='failed',provider_response_json=?,updated_at=? WHERE id=?")
+      .bind(JSON.stringify({error:"Mailflare request outcome is unknown; do not retry until checked in Mailflare."}),new Date().toISOString(),scheduleId).run();
+    console.error("Mailflare schedule submission failed",error instanceof Error?error.message:"unknown");
+    return jsonError("Mailflare request outcome is uncertain. Check Mailflare before attempting another schedule.",502);
+  }
 });
 app.notFound((c) => c.req.path.startsWith("/api/") ? jsonError("API route not found.", 404) : c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
