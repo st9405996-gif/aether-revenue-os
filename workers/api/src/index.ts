@@ -238,7 +238,18 @@ app.post("/api/crm/:resource", async (c) => {
   const validationError = validateResource(resource, body);
   if (validationError) return jsonError(validationError, 400);
 
-  if (resource === "leads") {\n    try { const u = new URL(String(body.source)); if (!["http:", "https:"].includes(u.protocol)) throw new Error("bad"); }\n    catch { return jsonError("Lead source must be a valid public http(s) URL.", 400); }\n  }\n  if (resource === "companies") {\n    const rawDomain = typeof body.domain === "string" ? body.domain.trim().toLowerCase() : "";\n    const rawWebsite = typeof body.website === "string" ? body.website.trim() : "";\n    let domain = rawDomain;\n    if (!domain && rawWebsite) { try { domain = new URL(rawWebsite.startsWith("http") ? rawWebsite : "https://" + rawWebsite).hostname.toLowerCase().replace(/^www\\./, ""); } catch { return jsonError("Company website must be a valid URL.", 400); } }\n    if (domain) { const duplicate = await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? OR lower(website)=? LIMIT 1").bind(domain, rawWebsite.toLowerCase()).first<{id:string;name:string}>(); if (duplicate) return jsonError("Possible duplicate company already exists: " + duplicate.name, 409); }\n  }\n  if (resource === "tasks" && Boolean(body.entity_type) !== Boolean(body.entity_id)) {
+  if (resource === "leads") {
+    try { const u = new URL(String(body.source)); if (!["http:", "https:"].includes(u.protocol)) throw new Error("bad"); }
+    catch { return jsonError("Lead source must be a valid public http(s) URL.", 400); }
+  }
+  if (resource === "companies") {
+    const rawDomain = typeof body.domain === "string" ? body.domain.trim().toLowerCase() : "";
+    const rawWebsite = typeof body.website === "string" ? body.website.trim() : "";
+    let domain = rawDomain;
+    if (!domain && rawWebsite) { try { domain = new URL(rawWebsite.startsWith("http") ? rawWebsite : "https://" + rawWebsite).hostname.toLowerCase().replace(/^www\./, ""); } catch { return jsonError("Company website must be a valid URL.", 400); } }
+    if (domain) { const duplicate = await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? OR lower(website)=? LIMIT 1").bind(domain, rawWebsite.toLowerCase()).first<{id:string;name:string}>(); if (duplicate) return jsonError("Possible duplicate company already exists: " + duplicate.name, 409); }
+  }
+  if (resource === "tasks" && Boolean(body.entity_type) !== Boolean(body.entity_id)) {
     return jsonError("Tasks must provide both entity_type and entity_id, or neither.", 400);
   }
   if (resource === "activities" || (resource === "tasks" && body.entity_type && body.entity_id)) {
