@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import { Markets } from "./Markets";
 import { AiStudio } from "./AiStudio";
+import { Workspaces } from "./Workspaces";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 type Identity = { email: string; role: Role };
@@ -64,7 +65,7 @@ const formFields: Record<FormKind, { name: string; label: string; type?: string;
 
 function App() {
   const [api, setApi] = useState<ApiState>({ status: "checking" });
-  const [activeSection, setActiveSection] = useState<"overview" | "crm" | "markets" | "ai">("overview");
+  const [activeSection, setActiveSection] = useState<"overview" | "crm" | "markets" | "ai" | "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings">("overview");
   const [resource, setResource] = useState<Resource>("companies");
   const [records, setRecords] = useState<Partial<Record<Resource, Row[]>>>({});
   const [loading, setLoading] = useState(false);
@@ -169,17 +170,21 @@ function App() {
           <a href="#leads" onClick={() => { setActiveSection("crm"); setResource("leads"); }}>Lead Discovery</a>
           <a className={activeSection === "markets" ? "active" : ""} href="#markets" onClick={() => setActiveSection("markets")}>Markets & Locations</a>
           <a className={activeSection === "crm" ? "active" : ""} href="#crm" onClick={() => setActiveSection("crm")}>CRM</a>
-          <a className={activeSection === "ai" ? "active" : ""} href="#research" onClick={() => setActiveSection("ai")}>AI Research & Drafts</a><a href="#email">Email Studio</a>
-          <a href="#campaigns">Campaigns</a><a href="#social">Social Studio</a>
-          <a href="#calendar">Content Calendar</a><a href="#analytics">Analytics</a>
-          <a href="#approvals">Approvals</a><a href="#activity">Activity Logs</a>
-          <a href="#integrations">Integrations</a><a href="#settings">Settings</a>
+          <a className={activeSection === "ai" ? "active" : ""} href="#research" onClick={() => setActiveSection("ai")}>AI Research & Drafts</a><a className={activeSection === "email" ? "active" : ""} href="#email" onClick={() => setActiveSection("email")}>Email Studio</a>
+          <a className={activeSection === "campaigns" ? "active" : ""} href="#campaigns" onClick={() => setActiveSection("campaigns")}>Campaigns</a>
+          <a className={activeSection === "social" ? "active" : ""} href="#social" onClick={() => setActiveSection("social")}>Social Studio</a>
+          <a className={activeSection === "calendar" ? "active" : ""} href="#calendar" onClick={() => setActiveSection("calendar")}>Content Calendar</a>
+          <a className={activeSection === "analytics" ? "active" : ""} href="#analytics" onClick={() => setActiveSection("analytics")}>Analytics</a>
+          <a className={activeSection === "approvals" ? "active" : ""} href="#approvals" onClick={() => setActiveSection("approvals")}>Approvals</a>
+          <a className={activeSection === "activity" ? "active" : ""} href="#activity" onClick={() => setActiveSection("activity")}>Activity Logs</a>
+          <a className={activeSection === "integrations" ? "active" : ""} href="#integrations" onClick={() => setActiveSection("integrations")}>Integrations</a>
+          <a className={activeSection === "settings" ? "active" : ""} href="#settings" onClick={() => setActiveSection("settings")}>Settings</a>
         </nav>
         <div className="sidebar-foot">Private workspace · Internal use</div>
       </aside>
       <main className="main">
         <header className="topbar">
-          <div><div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div><h1>{activeSection === "overview" ? "Overview" : activeSection === "markets" ? "Markets & Locations" : activeSection === "ai" ? "AI Research & Draft Studio" : "CRM workspace"}</h1></div>
+          <div><div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div><h1>{activeSection === "overview" ? "Overview" : activeSection === "markets" ? "Markets & Locations" : activeSection === "ai" ? "AI Research & Draft Studio" : activeSection === "crm" ? "CRM workspace" : activeSection.charAt(0).toUpperCase()+activeSection.slice(1)}</h1></div>
           <div className={`status status-${api.status}`} role="status" aria-live="polite"><i /> {statusLabel}</div>
         </header>
         {api.status === "connected" && <p className="identity">Signed in as {api.identity.email} · Role: <b>{api.identity.role}</b></p>}
@@ -209,6 +214,8 @@ function App() {
         {activeSection === "markets" && <Markets canManage={api.status === "connected" && ["owner", "admin"].includes(api.identity.role)} />}
 
         {activeSection === "ai" && <AiStudio canUse={api.status === "connected" && api.identity.role !== "viewer"} />}
+
+        {["email","campaigns","social","calendar","analytics","approvals","activity","integrations","settings"].includes(activeSection) && api.status === "connected" && <Workspaces section={activeSection as "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings"} role={api.identity.role} />}
 
         {activeSection === "crm" && <section className="panel crm-panel">
           <div className="section-head crm-heading">
