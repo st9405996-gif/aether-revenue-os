@@ -33,6 +33,11 @@ jobs:
       - name: Type-check workspaces
         run: npm run typecheck
 
+      - name: Apply Revenue OS D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4 d1 migrations apply aether-revenue-os --remote --config workers/api/wrangler.jsonc
+
       - name: Deploy Worker and dashboard assets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
