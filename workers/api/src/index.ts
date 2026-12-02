@@ -713,7 +713,7 @@ app.post("/api/prospecting/discover", async (c) => {
       if(!name||!url) continue;
       const domain=url.hostname.replace(/^www\./,""),externalId=el.type+"/"+el.id,id=crypto.randomUUID();
       const sourceUrl="https://www.openstreetmap.org/"+el.type+"/"+el.id;
-      await c.env.DB.prepare("INSERT OR IGNORE INTO prospecting_results (id,provider,external_id,company_name,website,domain,city,country,industry_query,source_url,details_json,status,created_by,created_at,updated_at) VALUES (?,'openstreetmap',?,?,?,?,?,?,?,?,?,?,'discovered',?,?,?)")
+      await c.env.DB.prepare("INSERT OR IGNORE INTO prospecting_results (id,provider,external_id,company_name,website,domain,city,country,industry_query,source_url,details_json,status,created_by,created_at,updated_at) VALUES (?,'openstreetmap',?,?,?,?,?,?,?,?,?,'discovered',?,?,?)")
         .bind(id,externalId,name,url.toString(),domain,city,country,industry,sourceUrl,JSON.stringify({osm_type:el.type,osm_id:el.id,tags,lat:el.center?.lat??null,lon:el.center?.lon??null}),identity.email,now,now).run();
       results.push({name,website:url.toString(),domain,source_url:sourceUrl,location:city+", "+country});
     }
