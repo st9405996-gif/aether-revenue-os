@@ -8,7 +8,7 @@ The private Cloudflare application is deployed on the dedicated aether-revenue-o
 
 - CRM foundation and multi-market targeting are implemented; migrations 0001–0003 are present, and migration 0003 has been applied to the dedicated D1.
 - AETHER Business Brain is merged and uses Cloudflare Workers AI for draft-only analysis.
-- PR #12 adds research report storage, campaign records, email/social drafts, approval review, suppression checks and D1-backed analytics. It is not release-ready until latest CI passes, migration 0004 is applied and runtime checks pass.
+- PR #12 added research report storage, campaign records, email/social drafts, approval review, suppression checks and D1-backed analytics. Its CI passed, it is merged, and migration 0004 has been applied and verified. The new dashboard build still needs production deployment and live runtime checks.
 - Live public-source lead discovery is not connected.
 - Mailflare source-level API contract is documented; authenticated runtime verification and Revenue OS adapter are pending. Email sending is disabled.
 - Social publishing is disabled; platform adapters and permissions are not configured.
