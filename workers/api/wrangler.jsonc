@@ -1,10 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "aether-revenue-os",
+  "account_id": "a8f0503b3aff51f9ff504d1c42cdda5f",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-02",
   "workers_dev": false,
   "preview_urls": false,
+  "vars": {
+    "CF_ACCESS_TEAM_DOMAIN": "aether-trade.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "070d9fd7c4e38ded95466c140df80277ccd1797b156defcb4b14c43355a22343"
+  },
   "assets": {
     "directory": "../../apps/dashboard/dist",
     "binding": "ASSETS",
