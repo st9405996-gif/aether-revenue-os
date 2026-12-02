@@ -42,7 +42,7 @@ app.use("/api/*", async (c, next) => {
     const jwks = createRemoteJWKSet(
       new URL(`https://${teamDomain}/cdn-cgi/access/certs`)
     );
-    const { payload } = await jwtVerify(token, jwks, { audience });
+    const { payload } = await jwtVerify(token, jwks, { audience, issuer: `https://${teamDomain}` });
     const email = typeof payload.email === "string" ? payload.email.toLowerCase() : "";
     if (!email || !allowlist.includes(email)) {
       return jsonError("This account is not allowed to access Revenue OS.", 403);
@@ -71,21 +71,31 @@ app.post("/api/approvals", async (c) => {
     summary?: string;
   }>().catch(() => null);
 
-  if (!body || !body.actionType || !body.targetType || !body.summary?.trim()) {
-    return jsonError("actionType, targetType and summary are required.", 400);
+  if (
+    !body ||
+    typeof body.actionType !== "string" ||
+    typeof body.targetType !== "string" ||
+    typeof body.summary !== "string" ||
+    !body.actionType.trim() ||
+    !body.targetType.trim() ||
+    !body.summary.trim() ||
+    (body.targetId !== undefined && typeof body.targetId !== "string")
+  ) {
+    return jsonError("Valid actionType, targetType and summary are required.", 400);
   }
 
   const id = crypto.randomUUID();
   const email = c.get("identity").email;
   const now = new Date().toISOString();
 
-  await c.env.DB.prepare(
-    "INSERT INTO approvals (id, action_type, target_type, target_id, summary, status, requested_by, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)"
-  ).bind(id, body.actionType.slice(0, 80), body.targetType.slice(0, 80), body.targetId?.slice(0, 200) ?? null, body.summary.trim().slice(0, 1000), email, now).run();
-
-  await c.env.DB.prepare(
-    "INSERT INTO audit_logs (id, actor_email, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'approval.requested', 'approval', ?, ?, ?)"
-  ).bind(crypto.randomUUID(), email, id, JSON.stringify({ actionType: body.actionType }), now).run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO approvals (id, action_type, target_type, target_id, summary, status, requested_by, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)"
+    ).bind(id, body.actionType.trim().slice(0, 80), body.targetType.trim().slice(0, 80), body.targetId?.slice(0, 200) ?? null, body.summary.trim().slice(0, 1000), email, now),
+    c.env.DB.prepare(
+      "INSERT INTO audit_logs (id, actor_email, action, target_type, target_id, details_json, created_at) VALUES (?, ?, 'approval.requested', 'approval', ?, ?, ?)"
+    ).bind(crypto.randomUUID(), email, id, JSON.stringify({ actionType: body.actionType.trim().slice(0, 80) }), now)
+  ]);
 
   return c.json({ approval: { id, status: "pending" } }, 201);
 });
