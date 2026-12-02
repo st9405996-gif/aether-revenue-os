@@ -236,11 +236,21 @@ app.post("/api/crm/:resource", async (c) => {
   const validationError = validateResource(resource, body);
   if (validationError) return jsonError(validationError, 400);
 
+  if (resource === "tasks" && Boolean(body.entity_type) !== Boolean(body.entity_id)) {
+    return jsonError("Tasks must provide both entity_type and entity_id, or neither.", 400);
+  }
   if (resource === "activities" || (resource === "tasks" && body.entity_type && body.entity_id)) {
-    const entityType = String(body.entity_type);
-    const entityId = String(body.entity_id);
-    if (!(await relatedEntityExists(c.env.DB, entityType, entityId))) {
+    if (!(await relatedEntityExists(c.env.DB, String(body.entity_type), String(body.entity_id)))) {
       return jsonError("The referenced CRM entity does not exist or is archived.", 400);
+    }
+  }
+  const references: Array<[string, string]> = [];
+  if (["contacts", "leads", "deals"].includes(resource) && body.company_id) references.push(["company", String(body.company_id)]);
+  if (["leads", "deals"].includes(resource) && body.contact_id) references.push(["contact", String(body.contact_id)]);
+  if (resource === "deals" && body.lead_id) references.push(["lead", String(body.lead_id)]);
+  for (const [type, refId] of references) {
+    if (!(await relatedEntityExists(c.env.DB, type, refId))) {
+      return jsonError(`Referenced ${type} record does not exist or is archived.`, 400);
     }
   }
 
