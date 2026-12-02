@@ -60,7 +60,18 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
     } finally { setBusy(false); }
   }
 
-  async function saveResearch() {\n    setBusy(true); setError(""); setSaved("");\n    try {\n      const response = await fetch("/api/research-reports", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary: output, sources: website.trim() ? [website.trim()] : [], confidence: "AI-assisted; evidence not independently verified" }) });\n      const data = await response.json() as { error?: string };\n      if (!response.ok) throw new Error(data.error || "Could not save report.");\n      setSaved("Research report saved to Revenue OS.");\n    } catch (e) { setError(e instanceof Error ? e.message : "Could not save report."); }\n    finally { setBusy(false); }\n  }\n\n  return <section className="panel crm-panel">
+  async function saveResearch() {
+    setBusy(true); setError(""); setSaved("");
+    try {
+      const response = await fetch("/api/research-reports", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary: output, sources: website.trim() ? [website.trim()] : [], confidence: "AI-assisted; evidence not independently verified" }) });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not save report.");
+      setSaved("Research report saved to Revenue OS.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save report."); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="panel crm-panel">
     <div className="section-head"><div><div className="eyebrow">AETHER BUSINESS BRAIN · WORKERS AI</div><h2>AI Research & Draft Studio</h2></div><span className="tag">Draft-only</span></div>
     <p className="muted-note">The AI now has AETHER-TRADE's product positioning, target sectors, buyer roles, fit signals and claim restrictions built into its instructions. It can analyze information you provide; live web discovery and automatic company sourcing are not connected yet.</p>
     {error && <p className="error-message" role="alert">{error}</p>}
