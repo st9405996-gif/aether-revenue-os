@@ -33,11 +33,11 @@ jobs:
       - name: Type-check workspaces
         run: npm run typecheck
 
-      - name: Apply Revenue OS D1 migrations
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx --yes wrangler@4 d1 migrations apply aether-revenue-os --remote --config workers/api/wrangler.jsonc
-
+      # D1 migrations are intentionally not run in this workflow.
+      # CLOUDFLARE_API_TOKEN is scoped to the Revenue OS Worker only;
+      # database migrations must be applied separately with an explicitly
+      # authorized D1 credential/process before features requiring new schema
+      # are used. Do not broaden the Worker deployment token for this step.
       - name: Deploy Worker and dashboard assets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
