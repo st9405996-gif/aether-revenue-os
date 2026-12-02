@@ -784,7 +784,7 @@ app.post("/api/prospecting/:id/import", async (c) => {
   return c.json({company_id:companyId,status:"imported",source_url:prospect.source_url},201);
 });
 app.get("/api/email-schedules", async (c) => {
-  const rows=await c.env.DB.prepare("SELECT s.id,s.email_draft_id,s.scheduled_at,s.timezone,s.status,s.created_at,d.recipient_email,d.subject,d.status AS draft_status FROM email_schedules s JOIN email_drafts d ON d.id=s.email_draft_id ORDER BY s.scheduled_at ASC LIMIT 100").all();
+  const rows=await c.env.DB.prepare("SELECT s.id,s.email_draft_id,s.scheduled_at,s.timezone,s.status,s.provider_message_id,s.created_at,d.recipient_email,d.subject,d.status AS draft_status FROM email_schedules s JOIN email_drafts d ON d.id=s.email_draft_id ORDER BY s.scheduled_at ASC LIMIT 100").all();
   return c.json({schedules:rows.results??[],sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true",notice:c.env.MAILFLARE_SENDING_ENABLED==="true"?"Mailflare scheduled sending is enabled for individually approved drafts.":"Mailflare scheduled sending is disabled until an owner configures the dedicated integration."});
 });
 app.post("/api/email-drafts/:id/schedule", async (c) => {
