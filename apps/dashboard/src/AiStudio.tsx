@@ -33,6 +33,7 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
   const [output, setOutput] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState("");
 
   async function run() {
     setBusy(true); setError(""); setOutput("");
@@ -59,6 +60,17 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
     } finally { setBusy(false); }
   }
 
+  async function saveResearch() {
+    setBusy(true); setError(""); setSaved("");
+    try {
+      const response = await fetch("/api/research-reports", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary: output, sources: website.trim() ? [website.trim()] : [], confidence: "AI-assisted; evidence not independently verified" }) });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not save report.");
+      setSaved("Research report saved to Revenue OS.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save report."); }
+    finally { setBusy(false); }
+  }
+
   return <section className="panel crm-panel">
     <div className="section-head"><div><div className="eyebrow">AETHER BUSINESS BRAIN · WORKERS AI</div><h2>AI Research & Draft Studio</h2></div><span className="tag">Draft-only</span></div>
     <p className="muted-note">The AI now has AETHER-TRADE's product positioning, target sectors, buyer roles, fit signals and claim restrictions built into its instructions. It can analyze information you provide; live web discovery and automatic company sourcing are not connected yet.</p>
@@ -72,7 +84,7 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
     <label className="field">Company website<input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" disabled={!canUse || busy}/></label>
     <label className="field">Company information / public research<textarea rows={8} maxLength={6000} value={context} onChange={(e) => setContext(e.target.value)} placeholder="Paste company About page, services, locations, shipment/trade clues, job titles, or public company information. The AI will distinguish evidence from assumptions…" disabled={!canUse || busy}/></label>
     <div className="form-actions"><span className="muted-note">{context.length}/6000 characters · No external search</span><button className="primary-button" onClick={() => void run()} disabled={!canUse || busy || (!context.trim() && !companyName.trim() && !website.trim())}>{busy ? "Working…" : "Analyze with AETHER context"}</button></div>
-    {output && <section className="panel roadmap"><div className="eyebrow">AI OUTPUT · REVIEW BEFORE USE</div><pre className="ai-output">{output}</pre><button className="secondary-button" onClick={() => void navigator.clipboard.writeText(output)}>Copy output</button></section>}
+    {output && <section className="panel roadmap"><div className="eyebrow">AI OUTPUT · REVIEW BEFORE USE</div><pre className="ai-output">{output}</pre><div className="form-actions"><button className="secondary-button" onClick={() => void navigator.clipboard.writeText(output)}>Copy output</button>{(task === "research_summary" || task === "lead_fit") && <button className="primary-button" disabled={busy} onClick={() => void saveResearch()}>Save research report</button>}</div>{saved && <p className="success-message" role="status">{saved}</p>}</section>}
     {!canUse && <p className="muted-note">AI drafting is available to owner, admin and operator roles.</p>}
   </section>;
 }

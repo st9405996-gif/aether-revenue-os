@@ -4,35 +4,45 @@ Private internal revenue-operations workspace for AETHER-TRADE.
 
 ## Current status
 
-- Phase 0 infrastructure and source audit recorded in `docs/PHASE-0-AUDIT.md`.
-- Mailflare API contract verified from deployed source and recorded in `docs/INTEGRATIONS.md`.
-- Phase 1 foundation scaffold started on branch `phase-1/foundation`.
-- Dashboard shell, API Worker source, D1 migration, security baseline and workspace manifests are present.
-- No production Cloudflare resource has been created or modified.
-- No email or social post has been sent or published.
+The private Cloudflare application is deployed on the dedicated aether-revenue-os Worker and protected by Cloudflare Access plus server-side JWT/email allowlist checks. The dedicated Revenue OS D1 database is separate from Mailflare.
+
+- CRM foundation and multi-market targeting are implemented; migrations 0001–0003 are present, and migration 0003 has been applied to the dedicated D1.
+- AETHER Business Brain is merged and uses Cloudflare Workers AI for draft-only analysis.
+- PR #12 adds research report storage, campaign records, email/social drafts, approval review, suppression checks and D1-backed analytics. It is not release-ready until latest CI passes, migration 0004 is applied and runtime checks pass.
+- Live public-source lead discovery is not connected.
+- Mailflare source-level API contract is documented; authenticated runtime verification and Revenue OS adapter are pending. Email sending is disabled.
+- Social publishing is disabled; platform adapters and permissions are not configured.
+- Existing Mailflare, Sellbird, outreach AI and production website Workers remain unchanged.
+
+See docs/IMPLEMENTATION-STATUS.md for the PRD-by-PRD release checklist and verified blockers.
 
 ## Architecture
 
-- `apps/dashboard`: React + Vite private dashboard UI.
-- `workers/api`: TypeScript API Worker using Hono.
-- `migrations`: independent Revenue OS D1 schema.
-- Existing Mailflare, Sellbird, outreach AI and production website Workers remain separate.
+- apps/dashboard: React + Vite private dashboard UI.
+- workers/api: TypeScript API Worker using Hono.
+- migrations: independent Revenue OS D1 schema.
+- docs: architecture, security, integration contracts and implementation status.
 
 ## Safety defaults
 
-- Dashboard/API access is designed to fail closed until Cloudflare Access JWT validation and an explicit email allowlist are configured.
-- Mailflare and social integrations remain disabled until dedicated credentials and safe runtime checks are completed.
-- No AI-generated action can approve itself.
-- Never commit real credentials. Use encrypted Worker secrets for credentials.
+- Dashboard/API access fails closed without valid Cloudflare Access JWT and explicit email allowlist.
+- Secrets stay in encrypted Worker Secrets; never commit credentials or expose them to the dashboard.
+- Email and social external actions remain disabled until their integrations are verified and separately enabled.
+- AI may draft and recommend, but may not approve its own external action.
+- No lead or contact facts may be fabricated; preserve source URLs for sourced records.
 
 ## Local development
 
-Install dependencies with `npm install`. Build the dashboard with `npm run build`. Type-check the API and dashboard with `npm run typecheck`.
+Install dependencies with npm install. Build the dashboard with npm run build. Type-check the API and dashboard with npm run typecheck.
 
-Cloudflare local execution/deployment configuration is intentionally not yet added. The current Cloudflare account supports a `cf`-based workflow; confirm the correct project configuration and deployment target before adding platform-specific config or creating resources.
+## Deployment
 
-## Documents
+The production Worker uses workers/api/wrangler.jsonc and the manual GitHub Actions workflow .github/workflows/deploy-revenue-os.yml. Apply D1 migrations separately and verify the target database before deployment. Do not modify the existing production website or other Workers.
 
-- `docs/PHASE-0-AUDIT.md`
-- `docs/INTEGRATIONS.md`
-- `docs/SECURITY.md`
+## Documentation
+
+- docs/ARCHITECTURE.md
+- docs/INTEGRATIONS.md
+- docs/SECURITY.md
+- docs/IMPLEMENTATION-STATUS.md
+- docs/RUNTIME-SETUP.md
