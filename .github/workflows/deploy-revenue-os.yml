@@ -1,0 +1,39 @@
+name: Deploy Revenue OS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aether-revenue-os-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy private Revenue OS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build dashboard
+        run: npm run build
+
+      - name: Type-check workspaces
+        run: npm run typecheck
+
+      - name: Deploy Worker and dashboard assets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --yes wrangler@4 deploy --config workers/api/wrangler.jsonc

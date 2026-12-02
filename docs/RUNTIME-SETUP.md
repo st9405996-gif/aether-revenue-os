@@ -3,56 +3,33 @@
 ## Provisioned resources
 
 - Dedicated D1 database: `aether-revenue-os`
-- Database UUID: `b238ec41-3a06-47d5-85cf-0db5ec8f6f4c`
-- Primary region: APAC
-- Read replication: disabled
-- Migrations `0001_foundation.sql` and `0002_crm.sql` have been applied and verified.
-- Existing Mailflare D1 and production Workers are not used by this project.
+- Migrations `0001_foundation.sql` and `0002_crm.sql` are applied and verified.
+- Cloudflare Access organization is enabled.
+- Access application: `AETHER Revenue OS`
+- Protected hostname: `revenue.aethertrade.cloud`
+- Access policy: allow the verified account-owner email only.
+- Worker: `aether-revenue-os`
+- The custom domain is attached to this Worker; preview URLs and workers.dev are disabled.
+- Access variables are configured on the Worker; owner allowlist and bootstrap owner email are stored as Worker Secrets.
+- Existing website, Mailflare, Sellbird and outreach Workers are separate and untouched.
 
-## Worker configuration
+## Deploy the dashboard and API
 
-The API Worker configuration is `workers/api/wrangler.jsonc`.
+The first secured Worker version is a temporary placeholder. Deploy the application from GitHub Actions:
 
-- Worker name: `aether-revenue-os`
-- Static dashboard assets are built from `apps/dashboard/dist`.
-- Only `/api/*` requests are sent through the Worker; other paths are served as dashboard assets.
-- `workers_dev` and preview URLs are disabled to prevent accidental public exposure.
-- No custom route or DNS record is configured.
-- No Worker has been deployed yet.
+1. In Cloudflare, create an API token with **Workers Editor** scoped only to the `aether-revenue-os` Worker.
+2. In GitHub, open repository Settings → Secrets and variables → Actions → New repository secret.
+3. Add `CLOUDFLARE_API_TOKEN` with that token. Do not paste it into chat or commit it to the repository.
+4. Open Actions → **Deploy Revenue OS** → Run workflow → select `main`.
 
-Build the dashboard from the repository root before deployment:
+The workflow installs dependencies, builds the dashboard, type-checks both workspaces, and deploys using `workers/api/wrangler.jsonc`. It is manual-only; normal pushes and pull requests do not deploy.
 
-```sh
-npm install
-npm run build
-```
+The custom domain was attached separately after the Access application and policy were created. Do not add a broad zone route or enable workers.dev/preview URLs.
 
-## Required account-holder setup before deployment
+## Security
 
-Cloudflare Access is not enabled on the connected account yet. The Access API currently returns `access.api.error.not_enabled`.
-
-1. In Cloudflare Dashboard, open Zero Trust and enable Access for the account.
-2. Create a Self-hosted Access application for the eventual Revenue OS hostname. Use a dedicated subdomain; do not reuse the production website hostname.
-3. Add an Allow policy for the account holder's exact sign-in email only. Do not use broad email-domain access.
-4. Copy the Access application's AUD tag.
-5. Configure these Worker variables before adding a route:
-   - `CF_ACCESS_TEAM_DOMAIN`: the Zero Trust team domain, without `https://`
-   - `CF_ACCESS_AUD`: the Access application's AUD tag
-   - `ALLOWED_EMAILS`: exact comma-separated permitted email addresses
-   - `OWNER_EMAIL`: the exact account-holder email that receives bootstrap owner role
-6. Confirm the dedicated hostname and Access policy are correct before adding the Worker route and deploying.
-
-The API rejects requests when Access configuration is missing, validates the Access JWT issuer/signature/audience, checks an explicit email allowlist, and resolves the user's database role. Do not disable these checks to make the dashboard appear.
-
-## Deployment gate
-
-Do not deploy until all of the following are true:
-
-- Access is enabled.
-- The Access application covers the exact dedicated hostname.
-- The Allow policy is restricted to the intended account holder.
-- Worker variables are configured and verified.
-- The Worker route points only to the dedicated Revenue OS hostname.
-- The dashboard build and API type-check pass.
-
-No email sending, social publishing, Mailflare connection, Sellbird connection, or production website changes are part of this setup.
+- Cloudflare Access protects the entire hostname and permits only the exact account-owner identity.
+- The API independently validates the Access JWT signature, issuer and audience, then checks the exact email allowlist.
+- `ALLOWED_EMAILS` and `OWNER_EMAIL` are encrypted Worker Secrets, not repository variables.
+- The dashboard has no public preview URL.
+- No email sending, social publishing, Mailflare integration, Sellbird integration, or production website changes are part of this deployment.
