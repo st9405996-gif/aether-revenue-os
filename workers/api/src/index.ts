@@ -14,7 +14,7 @@ type AppEnv = { Bindings: Env; Variables: { identity: Identity } };
 
 const app = new Hono<AppEnv>();
 
-function jsonError(message: string, status: 400 | 401 | 403 | 404 | 500) {
+function jsonError(message: string, status: 400 | 401 | 403 | 404 | 500 | 503) {
   return new Response(JSON.stringify({ error: message }), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" }
@@ -32,7 +32,7 @@ app.use("/api/*", async (c, next) => {
     .filter(Boolean);
 
   if (!teamDomain || !audience || allowlist.length === 0) {
-    return jsonError("Access is not configured.", 503 as 500);
+    return jsonError("Access is not configured.", 503);
   }
 
   const token = c.req.header("Cf-Access-Jwt-Assertion");
