@@ -74,6 +74,7 @@ function App() {
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const [overviewMetrics, setOverviewMetrics] = useState<Record<string, number>>({});
 
   useEffect(() => {
     const controller = new AbortController();
@@ -126,6 +127,17 @@ function App() {
     checking: "Checking API", connected: "API connected", access_required: "Access required",
     not_configured: "Setup incomplete", unavailable: "API unavailable"
   }[api.status]), [api.status]);
+
+  useEffect(() => {
+    if (api.status !== "connected") return;
+    const controller = new AbortController();
+    fetch("/api/analytics", { credentials: "same-origin", headers: { Accept: "application/json" }, signal: controller.signal })
+      .then(async (response) => {
+        const data = await response.json() as { metrics?: Record<string, number> };
+        if (response.ok && data.metrics) setOverviewMetrics(data.metrics);
+      }).catch(() => undefined);
+    return () => controller.abort();
+  }, [api.status]);
 
   function openForm(kind: FormKind) {
     setFormKind(kind); setFormValues({}); setNotice(""); setLoadError("");
@@ -193,24 +205,28 @@ function App() {
         {api.status === "unavailable" && <section className="notice notice-warning"><strong>API connection unavailable</strong><p>The dashboard could not reach its same-origin API. Runtime deployment and routing are not configured yet.</p></section>}
 
         {activeSection === "overview" && <>
-          <section className="notice"><strong>CRM foundation is implemented</strong><p>Role-gated CRM endpoints now support listing and creating companies, contacts, leads, deals, activities and tasks. Database migration and deployment are still pending.</p></section>
+          <section className="notice"><strong>Private Revenue OS workspace</strong><p>CRM, market targeting and AI-assisted drafts are available. Lead sourcing is manual until a public company-data provider is connected. Email sending and social publishing remain disabled until integrations are verified and explicitly enabled.</p></section>
           <section className="grid">
-            <article className="panel metric"><span>Companies</span><b>{records.companies?.length ?? "—"}</b><small>CRM records</small></article>
-            <article className="panel metric"><span>Leads</span><b>{records.leads?.length ?? "—"}</b><small>Qualification pipeline</small></article>
-            <article className="panel metric"><span>Deals</span><b>{records.deals?.length ?? "—"}</b><small>Commercial opportunities</small></article>
-            <article className="panel metric"><span>Tasks</span><b>{records.tasks?.length ?? "—"}</b><small>Follow-up actions</small></article>
+            <article className="panel metric"><span>Companies</span><b>{overviewMetrics.companies ?? "—"}</b><small>Live D1 records</small></article>
+            <article className="panel metric"><span>Leads</span><b>{overviewMetrics.leads ?? "—"}</b><small>Source-backed records</small></article>
+            <article className="panel metric"><span>Email drafts</span><b>{overviewMetrics.email_drafts ?? "—"}</b><small>Stored drafts</small></article>
+            <article className="panel metric"><span>Pending approvals</span><b>{overviewMetrics.pending_approvals ?? "—"}</b><small>Awaiting review</small></article>
+            <article className="panel metric"><span>Approved messages</span><b>{overviewMetrics.approved_messages ?? "—"}</b><small>Not yet sent</small></article>
+            <article className="panel metric"><span>Sent messages</span><b>{overviewMetrics.sent_messages ?? "—"}</b><small>Accepted by provider</small></article>
+            <article className="panel metric"><span>Active campaigns</span><b>{overviewMetrics.active_campaigns ?? "—"}</b><small>Live D1 records</small></article>
+            <article className="panel metric"><span>Scheduled posts</span><b>{overviewMetrics.scheduled_posts ?? "—"}</b><small>Not published automatically</small></article>
           </section>
           <section className="panel roadmap">
-            <div className="section-head"><div><div className="eyebrow">IMPLEMENTATION</div><h2>Build sequence</h2></div><span className="tag">Phase 3</span></div>
+            <div className="section-head"><div><div className="eyebrow">RELEASE STATUS</div><h2>Operational guardrails</h2></div><span className="tag">Human-controlled</span></div>
             <ol>
-              <li><span className="done">01</span><div><b>Repository and API foundation</b><small>Private API structure, Access identity and CI</small></div></li>
-              <li><span className="done">02</span><div><b>CRM data model and API</b><small>Six CRM resources, validation and audit writes</small></div></li>
-              <li><span className="done">03</span><div><b>CRM dashboard</b><small>Record lists and role-aware create forms</small></div></li>
-              <li><span>04</span><div><b>Runtime setup and verification</b><small>Dedicated D1, private routing, migration and smoke tests</small></div></li>
+              <li><span className="done">01</span><div><b>Private access and isolated infrastructure</b><small>Dedicated Worker, D1 and Cloudflare Access</small></div></li>
+              <li><span className="done">02</span><div><b>CRM and multi-market settings</b><small>Company, contact, lead and quota records</small></div></li>
+              <li><span className="done">03</span><div><b>AETHER Business Brain</b><small>Business-aware AI drafting with claim restrictions</small></div></li>
+              <li><span>04</span><div><b>External integrations</b><small>Mailflare runtime verification and public lead-data source still pending</small></div></li>
             </ol>
           </section>
         </>}
-
+        
         {activeSection === "markets" && <Markets canManage={api.status === "connected" && ["owner", "admin"].includes(api.identity.role)} />}
 
         {activeSection === "ai" && <AiStudio canUse={api.status === "connected" && api.identity.role !== "viewer"} />}
