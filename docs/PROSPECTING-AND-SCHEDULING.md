@@ -13,7 +13,7 @@
 - Website research currently reads the homepage only. It does not yet crawl About, Team, Services or Careers pages, and it does not extract/verify decision-maker contacts or email addresses.
 - The free public endpoints have fair-use limits and may be temporarily unavailable.
 - Company records must be checked before outreach. Never treat AI scores as verified facts.
-- Email scheduling currently stores an approved schedule record only. It does not execute a send. The Mailflare adapter, dedicated server-side credential, scheduled Worker trigger, idempotent send executor and runtime verification are still required. The UI/API explicitly report that sending is disabled.
+- Email scheduling submits an individually approved draft to Mailflare with its `scheduledAt` value when the dedicated Mailflare integration is configured and explicitly enabled. Mailflare owns timed delivery; Revenue OS does not need a laptop or its own Cron Trigger for this provider schedule. Without the base URL, mailbox ID, dedicated send-scoped token and `MAILFLARE_SENDING_ENABLED=true`, the API blocks scheduling. Runtime verification is still required.
 - No bulk auto-send, sender rotation, guessed recipient addresses, or social publishing is enabled.
 
 ## Operator flow
@@ -24,7 +24,7 @@
 5. Select **Import to CRM** only after checking the company. Duplicate domains are blocked.
 6. Create or edit an email draft in Email Studio. Use only a published/verified recipient address and accurate evidence.
 7. Request approval. An owner/admin must review the exact recipient, subject and body.
-8. An approved draft can be given a future schedule time. It remains queued; it will not send until the Mailflare scheduled-send adapter is implemented and explicitly enabled.
+8. An approved draft can be given a future schedule time. When Mailflare is configured and enabled, Revenue OS submits it to Mailflare; Mailflare handles scheduled delivery. If the integration is not enabled, the action is blocked.
 
 ## Next engineering gates
 - Expand discovery coverage with a permitted search provider (TinyFish or a verified search API) after provider contract, fair-use and cost are confirmed.
