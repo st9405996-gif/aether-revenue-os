@@ -162,6 +162,18 @@ app.get("/api/activity", async (c) => {
 
 function validateResource(resource: Resource, body: Record<string, unknown>): string | null {
   const config = resourceFields[resource];
+  const numericFields = new Set(["fit_score", "amount_minor", "probability"]);
+  for (const field of config.fields) {
+    const value = body[field];
+    if (value === undefined || value === null) continue;
+    if (numericFields.has(field)) {
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${field} must be a number.`;
+    } else if (typeof value !== "string") {
+      return `${field} must be text.`;
+    } else if (value.length > (["notes", "body", "description", "fit_reason", "next_step", "loss_reason"].includes(field) ? 5000 : 500)) {
+      return `${field} is too long.`;
+    }
+  }
   for (const field of config.required) {
     if (!textValue(body[field], field === "notes" || field === "body" || field === "description" ? 5000 : 500)) {
       return `${field} is required and must be a non-empty string.`;
@@ -205,8 +217,11 @@ app.get("/api/crm/:resource", async (c) => {
   if (!resources.includes(resource)) return jsonError("Unknown CRM resource.", 404);
   const limitRaw = Number(c.req.query("limit") ?? "50");
   const limit = Number.isInteger(limitRaw) ? Math.min(Math.max(limitRaw, 1), 100) : 50;
+  const archiveFilter = ["companies", "contacts", "leads", "deals"].includes(resource)
+    ? "WHERE archived_at IS NULL"
+    : "";
   const result = await c.env.DB.prepare(
-    `SELECT * FROM ${resource} WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT ?`
+    `SELECT * FROM ${resource} ${archiveFilter} ORDER BY created_at DESC LIMIT ?`
   ).bind(limit).all();
   return c.json({ [resource]: result.results ?? [] });
 });
