@@ -1,136 +1,235 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 
+type Role = "owner" | "admin" | "operator" | "viewer";
+type Identity = { email: string; role: Role };
 type ApiState =
   | { status: "checking" }
-  | { status: "connected"; email: string }
+  | { status: "connected"; identity: Identity }
   | { status: "access_required" }
   | { status: "not_configured" }
   | { status: "unavailable" };
+type Resource = "companies" | "contacts" | "leads" | "deals" | "activities" | "tasks";
+type Row = Record<string, string | number | null>;
+type FormKind = "companies" | "contacts" | "leads" | "deals" | "tasks";
+
+const resourceLabels: Record<Resource, string> = {
+  companies: "Companies", contacts: "Contacts", leads: "Leads",
+  deals: "Deals", activities: "Activities", tasks: "Tasks"
+};
+
+const formFields: Record<FormKind, { name: string; label: string; type?: string; required?: boolean }[]> = {
+  companies: [
+    { name: "name", label: "Company name", required: true },
+    { name: "website", label: "Website" }, { name: "domain", label: "Domain" },
+    { name: "country_code", label: "Country code (e.g. AE, GB, US)" },
+    { name: "market", label: "Market (UAE, UK, USA)" },
+    { name: "industry", label: "Industry" }, { name: "employee_range", label: "Employee range" },
+    { name: "notes", label: "Notes" }
+  ],
+  contacts: [
+    { name: "first_name", label: "First name", required: true },
+    { name: "last_name", label: "Last name" }, { name: "company_id", label: "Company ID (optional)" },
+    { name: "job_title", label: "Job title" }, { name: "email", label: "Email", type: "email" },
+    { name: "phone", label: "Phone" }, { name: "linkedin_url", label: "LinkedIn URL" }
+  ],
+  leads: [
+    { name: "title", label: "Lead title", required: true },
+    { name: "company_id", label: "Company ID (optional)" },
+    { name: "contact_id", label: "Contact ID (optional)" },
+    { name: "market", label: "Market (UAE, UK, USA)" },
+    { name: "source", label: "Source" }, { name: "fit_score", label: "Fit score (0–100)", type: "number" },
+    { name: "fit_reason", label: "Fit reason" }, { name: "next_step", label: "Next step" }
+  ],
+  deals: [
+    { name: "name", label: "Deal name", required: true },
+    { name: "company_id", label: "Company ID (optional)" },
+    { name: "stage", label: "Stage (prospecting, qualification, proposal, negotiation, won, lost)" },
+    { name: "amount_minor", label: "Amount in minor currency units", type: "number" },
+    { name: "currency", label: "Currency (3-letter code)" },
+    { name: "probability", label: "Probability (0–100)", type: "number" },
+    { name: "expected_close_date", label: "Expected close date", type: "date" }
+  ],
+  tasks: [
+    { name: "title", label: "Task title", required: true },
+    { name: "description", label: "Description" },
+    { name: "priority", label: "Priority (low, normal, high)" },
+    { name: "due_at", label: "Due date", type: "date" }
+  ]
+};
 
 function App() {
   const [api, setApi] = useState<ApiState>({ status: "checking" });
+  const [activeSection, setActiveSection] = useState<"overview" | "crm">("overview");
+  const [resource, setResource] = useState<Resource>("companies");
+  const [records, setRecords] = useState<Partial<Record<Resource, Row[]>>>({});
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [formKind, setFormKind] = useState<FormKind | null>(null);
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
-
     async function checkApi() {
       try {
         const response = await fetch("/api/me", {
-          method: "GET",
           credentials: "same-origin",
           headers: { Accept: "application/json" },
           signal: controller.signal
         });
-
         if (response.status === 401 || response.status === 403) {
-          setApi({ status: "access_required" });
-          return;
+          setApi({ status: "access_required" }); return;
         }
-        if (response.status === 503) {
-          setApi({ status: "not_configured" });
-          return;
+        if (response.status === 503) { setApi({ status: "not_configured" }); return; }
+        if (!response.ok) { setApi({ status: "unavailable" }); return; }
+        const data = await response.json() as Partial<Identity>;
+        if (typeof data.email !== "string" || !data.email || typeof data.role !== "string") {
+          setApi({ status: "unavailable" }); return;
         }
-        if (!response.ok) {
-          setApi({ status: "unavailable" });
-          return;
-        }
-
-        const data = (await response.json()) as { email?: unknown };
-        if (typeof data.email !== "string" || !data.email) {
-          setApi({ status: "unavailable" });
-          return;
-        }
-        setApi({ status: "connected", email: data.email });
+        setApi({ status: "connected", identity: { email: data.email, role: data.role as Role } });
       } catch {
         if (!controller.signal.aborted) setApi({ status: "unavailable" });
       }
     }
-
     void checkApi();
     return () => controller.abort();
   }, []);
 
-  const statusLabel = {
-    checking: "Checking API",
-    connected: "API connected",
-    access_required: "Access required",
-    not_configured: "Setup incomplete",
-    unavailable: "API unavailable"
-  }[api.status];
+  async function loadResource(selected: Resource) {
+    setLoading(true); setLoadError("");
+    try {
+      const response = await fetch(`/api/crm/${selected}?limit=100`, {
+        credentials: "same-origin", headers: { Accept: "application/json" }
+      });
+      const data = await response.json() as Record<string, unknown>;
+      if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Could not load CRM records.");
+      const rows = data[selected];
+      setRecords((current) => ({ ...current, [selected]: Array.isArray(rows) ? rows as Row[] : [] }));
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load CRM records.");
+    } finally { setLoading(false); }
+  }
+
+  useEffect(() => {
+    if (api.status === "connected" && activeSection === "crm") void loadResource(resource);
+  }, [api.status, activeSection, resource]);
+
+  const canWrite = api.status === "connected" && api.identity.role !== "viewer";
+  const statusLabel = useMemo(() => ({
+    checking: "Checking API", connected: "API connected", access_required: "Access required",
+    not_configured: "Setup incomplete", unavailable: "API unavailable"
+  }[api.status]), [api.status]);
+
+  function openForm(kind: FormKind) {
+    setFormKind(kind); setFormValues({}); setNotice(""); setLoadError("");
+  }
+
+  async function submitForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!formKind || !canWrite) return;
+    setSaving(true); setNotice(""); setLoadError("");
+    const payload: Record<string, string | number> = {};
+    for (const [key, value] of Object.entries(formValues)) {
+      if (!value.trim()) continue;
+      payload[key] = ["fit_score", "amount_minor", "probability"].includes(key) ? Number(value) : value.trim();
+    }
+    try {
+      const response = await fetch(`/api/crm/${formKind}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(data.error || "Record could not be created.");
+      setFormKind(null); setFormValues({});
+      setNotice(`${resourceLabels[formKind]} record created. Audit event recorded.`);
+      if (resource === formKind) await loadResource(resource);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Record could not be created.");
+    } finally { setSaving(false); }
+  }
+
+  const rows = records[resource] ?? [];
+  const columns = rows.length ? Object.keys(rows[0]).filter((key) =>
+    !["created_by", "updated_at", "archived_at", "notes", "description", "fit_reason", "next_step", "loss_reason"].includes(key)
+  ).slice(0, 7) : [];
 
   return (
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">AETHER <span>REVENUE OS</span></div>
         <nav aria-label="Main navigation">
-          <a className="active" href="#overview">Overview</a>
-          <a href="#leads">Lead Discovery</a>
-          <a href="#crm">CRM</a>
-          <a href="#research">AI Research</a>
-          <a href="#email">Email Studio</a>
-          <a href="#campaigns">Campaigns</a>
-          <a href="#social">Social Studio</a>
-          <a href="#calendar">Content Calendar</a>
-          <a href="#analytics">Analytics</a>
-          <a href="#approvals">Approvals</a>
-          <a href="#activity">Activity Logs</a>
-          <a href="#integrations">Integrations</a>
-          <a href="#settings">Settings</a>
+          <a className={activeSection === "overview" ? "active" : ""} href="#overview" onClick={() => setActiveSection("overview")}>Overview</a>
+          <a href="#leads" onClick={() => { setActiveSection("crm"); setResource("leads"); }}>Lead Discovery</a>
+          <a className={activeSection === "crm" ? "active" : ""} href="#crm" onClick={() => setActiveSection("crm")}>CRM</a>
+          <a href="#research">AI Research</a><a href="#email">Email Studio</a>
+          <a href="#campaigns">Campaigns</a><a href="#social">Social Studio</a>
+          <a href="#calendar">Content Calendar</a><a href="#analytics">Analytics</a>
+          <a href="#approvals">Approvals</a><a href="#activity">Activity Logs</a>
+          <a href="#integrations">Integrations</a><a href="#settings">Settings</a>
         </nav>
         <div className="sidebar-foot">Private workspace · Internal use</div>
       </aside>
       <main className="main">
         <header className="topbar">
-          <div>
-            <div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div>
-            <h1>Overview</h1>
-          </div>
-          <div className={`status status-${api.status}`} role="status" aria-live="polite">
-            <i /> {statusLabel}
-          </div>
+          <div><div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div><h1>{activeSection === "overview" ? "Overview" : "CRM workspace"}</h1></div>
+          <div className={`status status-${api.status}`} role="status" aria-live="polite"><i /> {statusLabel}</div>
         </header>
-        {api.status === "connected" && (
-          <p className="identity">Signed in as {api.email}</p>
-        )}
-        {api.status === "access_required" && (
-          <section className="notice notice-warning">
-            <strong>Authentication required</strong>
-            <p>Cloudflare Access did not provide a valid session for this account. Check the Access application and its email allowlist.</p>
+        {api.status === "connected" && <p className="identity">Signed in as {api.identity.email} · Role: <b>{api.identity.role}</b></p>}
+        {api.status === "access_required" && <section className="notice notice-warning"><strong>Authentication required</strong><p>Cloudflare Access did not provide a valid session for this account. Check the Access application and its email allowlist.</p></section>}
+        {api.status === "not_configured" && <section className="notice notice-warning"><strong>Setup incomplete</strong><p>The API is intentionally failing closed. Configure Access, the owner identity and database migrations before enabling dashboard access.</p></section>}
+        {api.status === "unavailable" && <section className="notice notice-warning"><strong>API connection unavailable</strong><p>The dashboard could not reach its same-origin API. Runtime deployment and routing are not configured yet.</p></section>}
+
+        {activeSection === "overview" && <>
+          <section className="notice"><strong>CRM foundation is implemented</strong><p>Role-gated CRM endpoints now support listing and creating companies, contacts, leads, deals, activities and tasks. Database migration and deployment are still pending.</p></section>
+          <section className="grid">
+            <article className="panel metric"><span>Companies</span><b>{records.companies?.length ?? "—"}</b><small>CRM records</small></article>
+            <article className="panel metric"><span>Leads</span><b>{records.leads?.length ?? "—"}</b><small>Qualification pipeline</small></article>
+            <article className="panel metric"><span>Deals</span><b>{records.deals?.length ?? "—"}</b><small>Commercial opportunities</small></article>
+            <article className="panel metric"><span>Tasks</span><b>{records.tasks?.length ?? "—"}</b><small>Follow-up actions</small></article>
           </section>
-        )}
-        {api.status === "not_configured" && (
-          <section className="notice notice-warning">
-            <strong>API authentication is not configured</strong>
-            <p>The API is intentionally failing closed. Configure the Access team domain, audience and approved email allowlist before enabling dashboard access.</p>
+          <section className="panel roadmap">
+            <div className="section-head"><div><div className="eyebrow">IMPLEMENTATION</div><h2>Build sequence</h2></div><span className="tag">Phase 3</span></div>
+            <ol>
+              <li><span className="done">01</span><div><b>Repository and API foundation</b><small>Private API structure, Access identity and CI</small></div></li>
+              <li><span className="done">02</span><div><b>CRM data model and API</b><small>Six CRM resources, validation and audit writes</small></div></li>
+              <li><span className="done">03</span><div><b>CRM dashboard</b><small>Record lists and role-aware create forms</small></div></li>
+              <li><span>04</span><div><b>Runtime setup and verification</b><small>Dedicated D1, private routing, migration and smoke tests</small></div></li>
+            </ol>
           </section>
-        )}
-        {api.status === "unavailable" && (
-          <section className="notice notice-warning">
-            <strong>API connection unavailable</strong>
-            <p>The dashboard could not reach its same-origin API. This is expected until the dashboard and API are deployed behind the same private application boundary.</p>
+        </>}
+
+        {activeSection === "crm" && <section className="panel crm-panel">
+          <div className="section-head crm-heading">
+            <div><div className="eyebrow">CUSTOMER RELATIONSHIP MANAGEMENT</div><h2>{resourceLabels[resource]}</h2></div>
+            {canWrite && <button className="primary-button" onClick={() => openForm(resource === "activities" ? "tasks" : resource as FormKind)}>+ Add {resource === "activities" ? "task" : resource.slice(0, -1)}</button>}
+          </div>
+          <div className="resource-tabs">
+            {(Object.keys(resourceLabels) as Resource[]).map((key) => <button key={key} className={resource === key ? "selected" : ""} onClick={() => { setResource(key); setNotice(""); setLoadError(""); }}>{resourceLabels[key]}</button>)}
+          </div>
+          {notice && <p className="success-message" role="status">{notice}</p>}
+          {loadError && <p className="error-message" role="alert">{loadError}</p>}
+          {api.status !== "connected" && <p className="empty-state">Connect and authenticate the API to load CRM records.</p>}
+          {api.status === "connected" && loading && <p className="empty-state">Loading {resourceLabels[resource].toLowerCase()}…</p>}
+          {api.status === "connected" && !loading && !loadError && rows.length === 0 && <p className="empty-state">No {resourceLabels[resource].toLowerCase()} yet. Create the first record when database setup is complete.</p>}
+          {api.status === "connected" && !loading && rows.length > 0 && <div className="table-wrap"><table><thead><tr>{columns.map((column) => <th key={column}>{column.replaceAll("_", " ")}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)}>{columns.map((column) => <td key={column}>{row[column] === null || row[column] === undefined ? "—" : String(row[column])}</td>)}</tr>)}</tbody></table></div>}
+          <div className="crm-foot"><span>{rows.length} loaded · Maximum 100 per resource</span><button className="secondary-button" onClick={() => void loadResource(resource)} disabled={loading || api.status !== "connected"}>Refresh</button></div>
+          {api.status === "connected" && api.identity.role === "viewer" && <p className="muted-note">Viewer access is read-only. An owner or admin must grant a write-capable role.</p>}
+        </section>}
+
+        {formKind && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setFormKind(null); }}>
+          <section className="form-modal" role="dialog" aria-modal="true" aria-labelledby="form-title">
+            <div className="section-head"><div><div className="eyebrow">NEW CRM RECORD</div><h2 id="form-title">Add {resourceLabels[formKind].slice(0, -1)}</h2></div><button className="close-button" onClick={() => setFormKind(null)} disabled={saving}>×</button></div>
+            <form onSubmit={submitForm}>
+              {formFields[formKind].map((field) => <label className="field" key={field.name}>{field.label}{field.type === "number" ? <input type="number" min="0" max={field.name === "fit_score" || field.name === "probability" ? "100" : undefined} value={formValues[field.name] ?? ""} required={field.required} onChange={(event) => setFormValues((current) => ({ ...current, [field.name]: event.target.value }))} /> : <input type={field.type ?? "text"} value={formValues[field.name] ?? ""} required={field.required} onChange={(event) => setFormValues((current) => ({ ...current, [field.name]: event.target.value }))} />}</label>)}
+              <div className="form-actions"><button type="button" className="secondary-button" onClick={() => setFormKind(null)} disabled={saving}>Cancel</button><button type="submit" className="primary-button" disabled={saving}>{saving ? "Saving…" : "Create record"}</button></div>
+            </form>
           </section>
-        )}
-        <section className="notice">
-          <strong>Workspace foundation</strong>
-          <p>Dashboard and API connection checks are in place. Integrations and external actions remain disabled until authentication, approvals and runtime checks are configured.</p>
-        </section>
-        <section className="grid">
-          <article className="panel metric"><span>Leads</span><b>—</b><small>Awaiting CRM module</small></article>
-          <article className="panel metric"><span>Pending approvals</span><b>—</b><small>Approval API foundation added</small></article>
-          <article className="panel metric"><span>Email activity</span><b>—</b><small>Mailflare adapter not activated</small></article>
-          <article className="panel metric"><span>Social posts</span><b>—</b><small>Publishing disabled</small></article>
-        </section>
-        <section className="panel roadmap">
-          <div className="section-head"><div><div className="eyebrow">IMPLEMENTATION</div><h2>Build sequence</h2></div><span className="tag">Phase 1</span></div>
-          <ol>
-            <li><span className="done">01</span><div><b>Repository foundation</b><small>Workspace, dashboard shell and API Worker structure</small></div></li>
-            <li><span className="done">02</span><div><b>API identity check</b><small>Dashboard now checks the authenticated API identity</small></div></li>
-            <li><span>03</span><div><b>Database and audit trail</b><small>Dedicated D1 migrations, approvals and idempotency</small></div></li>
-            <li><span>04</span><div><b>Integration adapters</b><small>Mailflare and AI services, after safe runtime verification</small></div></li>
-          </ol>
-        </section>
+        </div>}
       </main>
     </div>
   );
