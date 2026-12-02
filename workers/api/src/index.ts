@@ -405,6 +405,171 @@ app.put("/api/markets/:countryCode", async (c) => {
   return c.json({ status: "updated", country_code: code });
 });
 
+
+function safeEmail(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 254) return null;
+  const email = value.trim().toLowerCase();
+  return /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) ? email : null;
+}
+
+app.get("/api/research-reports", async (c) => {
+  const rows = await c.env.DB.prepare(
+    "SELECT r.*, co.name AS company_name FROM research_reports r LEFT JOIN companies co ON co.id = r.company_id ORDER BY r.created_at DESC LIMIT 100"
+  ).all();
+  return c.json({ reports: rows.results ?? [] });
+});
+
+app.post("/api/research-reports", async (c) => {
+  const identity = c.get("identity");
+  if (!writeRoles.includes(identity.role)) return jsonError("Write access required.", 403);
+  const body = await c.req.json<unknown>().catch(() => null);
+  if (!isRecord(body) || !textValue(body.summary, 12000) ||
+      (body.company_id !== undefined && typeof body.company_id !== "string") ||
+      (body.lead_id !== undefined && typeof body.lead_id !== "string") ||
+      (body.fit_score !== undefined && (!Number.isInteger(body.fit_score) || Number(body.fit_score) < 0 || Number(body.fit_score) > 100)) ||
+      (body.sources !== undefined && (!Array.isArray(body.sources) || body.sources.length > 30 || !body.sources.every((v) => typeof v === "string" && v.length <= 1000)))) {
+    return jsonError("Invalid research report.", 400);
+  }
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO research_reports (id,company_id,lead_id,summary,evidence_json,sources_json,fit_score,confidence,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(id, body.company_id ?? null, body.lead_id ?? null, textValue(body.summary,12000), JSON.stringify(Array.isArray(body.evidence) ? body.evidence.slice(0,50) : []), JSON.stringify(body.sources ?? []), body.fit_score ?? null, textValue(body.confidence,40), identity.email, now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'research_report',?,?,?)")
+      .bind(crypto.randomUUID(),identity.email,"research.report.created",id,JSON.stringify({fit_score:body.fit_score ?? null}),now)
+  ]);
+  return c.json({ id, status: "saved" }, 201);
+});
+
+app.get("/api/email-drafts", async (c) => {
+  const rows = await c.env.DB.prepare("SELECT id,company_id,contact_id,lead_id,campaign_id,recipient_email,sender_email,subject,body_text,status,approval_id,provider_message_id,created_by,created_at,updated_at FROM email_drafts ORDER BY updated_at DESC LIMIT 100").all();
+  return c.json({ drafts: rows.results ?? [] });
+});
+
+app.post("/api/email-drafts", async (c) => {
+  const identity = c.get("identity");
+  if (!writeRoles.includes(identity.role)) return jsonError("Write access required.", 403);
+  const body = await c.req.json<unknown>().catch(() => null);
+  if (!isRecord(body) || !textValue(body.subject,500) || !textValue(body.body_text,20000) ||
+      (body.recipient_email !== undefined && body.recipient_email !== null && !safeEmail(body.recipient_email)) ||
+      (body.sender_email !== undefined && body.sender_email !== null && !safeEmail(body.sender_email))) {
+    return jsonError("A valid subject and email body are required.", 400);
+  }
+  const recipient = safeEmail(body.recipient_email);
+  if (recipient) {
+    const suppressed = await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email = ? COLLATE NOCASE LIMIT 1").bind(recipient).first();
+    if (suppressed) return jsonError("This recipient is on the suppression list; outreach is blocked.", 403);
+  }
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO email_drafts (id,company_id,contact_id,lead_id,campaign_id,recipient_email,sender_email,subject,body_text,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,'draft',?,?,?)")
+      .bind(id,body.company_id ?? null,body.contact_id ?? null,body.lead_id ?? null,body.campaign_id ?? null,recipient,safeEmail(body.sender_email),textValue(body.subject,500),textValue(body.body_text,20000),identity.email,now,now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'email_draft',?,?,?)")
+      .bind(crypto.randomUUID(),identity.email,"email.draft.created",id,JSON.stringify({recipient_present:!!recipient}),now)
+  ]);
+  return c.json({ id, status: "draft" }, 201);
+});
+
+app.post("/api/email-drafts/:id/request-approval", async (c) => {
+  const identity = c.get("identity");
+  if (!writeRoles.includes(identity.role)) return jsonError("Write access required.",403);
+  const id = c.req.param("id"), draft = await c.env.DB.prepare("SELECT id,status,recipient_email FROM email_drafts WHERE id = ?").bind(id).first<{id:string;status:string;recipient_email:string|null}>();
+  if (!draft) return jsonError("Email draft not found.",404);
+  if (draft.status !== "draft") return jsonError("Only draft messages can request approval.",400);
+  if (draft.recipient_email) {
+    const suppressed = await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email = ? COLLATE NOCASE").bind(draft.recipient_email).first();
+    if (suppressed) return jsonError("Recipient is suppressed.",403);
+  }
+  const approvalId=crypto.randomUUID(), now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO approvals (id,action_type,target_type,target_id,summary,status,requested_by,created_at) VALUES (?,'email_send','email_draft',?,?,'pending',?,?)").bind(approvalId,id,"Review email draft before any send: "+id,identity.email,now),
+    c.env.DB.prepare("UPDATE email_drafts SET status='awaiting_approval',approval_id=?,updated_at=? WHERE id=? AND status='draft'").bind(approvalId,now,id),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'email_draft',?,?,?)").bind(crypto.randomUUID(),identity.email,"email.approval.requested",id,JSON.stringify({approval_id:approvalId}),now)
+  ]);
+  return c.json({approval_id:approvalId,status:"pending"},201);
+});
+
+app.get("/api/social-posts", async (c) => {
+  const rows=await c.env.DB.prepare("SELECT * FROM social_posts ORDER BY COALESCE(scheduled_at,created_at) DESC LIMIT 100").all();
+  return c.json({posts:rows.results ?? []});
+});
+
+app.post("/api/social-posts", async (c) => {
+  const identity=c.get("identity");
+  if(!writeRoles.includes(identity.role)) return jsonError("Write access required.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!validEnum(body.platform,["linkedin","facebook","instagram","youtube"])||!textValue(body.content,20000))
+    return jsonError("Choose a supported platform and provide post content.",400);
+  const id=crypto.randomUUID(),now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO social_posts (id,campaign_id,platform,title,content,scheduled_at,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?, 'draft',?,?,?)")
+      .bind(id,body.campaign_id ?? null,body.platform,textValue(body.title,300),textValue(body.content,20000),textValue(body.scheduled_at,40),identity.email,now,now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'social_post',?,?,?)")
+      .bind(crypto.randomUUID(),identity.email,"social.draft.created",id,JSON.stringify({platform:body.platform}),now)
+  ]);
+  return c.json({id,status:"draft",publishing_enabled:false},201);
+});
+
+app.post("/api/social-posts/:id/request-approval", async (c) => {
+  const identity=c.get("identity");
+  if(!writeRoles.includes(identity.role)) return jsonError("Write access required.",403);
+  const id=c.req.param("id"),post=await c.env.DB.prepare("SELECT id,status,platform FROM social_posts WHERE id=?").bind(id).first<{id:string;status:string;platform:string}>();
+  if(!post) return jsonError("Social post not found.",404);
+  if(post.status!=="draft") return jsonError("Only draft posts can request approval.",400);
+  const approvalId=crypto.randomUUID(),now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO approvals (id,action_type,target_type,target_id,summary,status,requested_by,created_at) VALUES (?,'social_publish','social_post',?,?,'pending',?,?)").bind(approvalId,id,"Review "+post.platform+" post before any publication: "+id,identity.email,now),
+    c.env.DB.prepare("UPDATE social_posts SET status='awaiting_approval',approval_id=?,updated_at=? WHERE id=? AND status='draft'").bind(approvalId,now,id),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'social_post',?,?,?)").bind(crypto.randomUUID(),identity.email,"social.approval.requested",id,JSON.stringify({approval_id:approvalId}),now)
+  ]);
+  return c.json({approval_id:approvalId,status:"pending"},201);
+});
+
+app.patch("/api/approvals/:id", async (c) => {
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can review approvals.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!validEnum(body.status,["approved","rejected"])) return jsonError("Status must be approved or rejected.",400);
+  const id=c.req.param("id"),now=new Date().toISOString();
+  const approval=await c.env.DB.prepare("SELECT id,action_type,target_type,target_id,status FROM approvals WHERE id=?").bind(id).first<{id:string;action_type:string;target_type:string;target_id:string|null;status:string}>();
+  if(!approval) return jsonError("Approval not found.",404);
+  if(approval.status!=="pending") return jsonError("Approval has already been reviewed.",409);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE approvals SET status=?,reviewed_by=?,review_note=?,reviewed_at=? WHERE id=? AND status='pending'").bind(body.status,identity.email,textValue(body.note,1000),now,id),
+    ...(approval.target_type==="email_draft" ? [c.env.DB.prepare("UPDATE email_drafts SET status=?,updated_at=? WHERE id=? AND approval_id=?").bind(body.status==="approved"?"approved":"cancelled",now,approval.target_id,id)] : []),
+    ...(approval.target_type==="social_post" ? [c.env.DB.prepare("UPDATE social_posts SET status=?,updated_at=? WHERE id=? AND approval_id=?").bind(body.status==="approved"?"approved":"cancelled",now,approval.target_id,id)] : []),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'approval',?,?,?)").bind(crypto.randomUUID(),identity.email,"approval."+body.status,id,JSON.stringify({target_type:approval.target_type,target_id:approval.target_id}),now)
+  ]);
+  return c.json({id,status:body.status,external_action_executed:false});
+});
+
+app.post("/api/suppressions", async (c) => {
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can manage suppressions.",403);
+  const body=await c.req.json<unknown>().catch(()=>null),email=isRecord(body)?safeEmail(body.email):null;
+  if(!email) return jsonError("A valid email address is required.",400);
+  const now=new Date().toISOString();
+  await c.env.DB.prepare("INSERT OR IGNORE INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(),email,textValue(body.reason,500) ?? "manual opt-out","manual",identity.email,now).run();
+  await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'suppression',?,?,?)")
+    .bind(crypto.randomUUID(),identity.email,"suppression.added",email,JSON.stringify({reason:textValue(body.reason,500) ?? "manual opt-out"}),now).run();
+  return c.json({email,suppressed:true},201);
+});
+
+app.get("/api/analytics", async (c) => {
+  const [companies,leads,drafts,approved,sent,replies,campaigns,posts,pending] = await Promise.all([
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM companies").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM leads").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM email_drafts").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM email_drafts WHERE status='approved'").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM email_drafts WHERE status='sent'").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM email_events WHERE event_type='reply'").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM campaigns WHERE status='active'").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM social_posts WHERE status='scheduled'").first<{n:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS n FROM approvals WHERE status='pending'").first<{n:number}>()
+  ]);
+  return c.json({metrics:{companies:companies?.n ?? 0,leads:leads?.n ?? 0,email_drafts:drafts?.n ?? 0,approved_messages:approved?.n ?? 0,sent_messages:sent?.n ?? 0,replies:replies?.n ?? 0,active_campaigns:campaigns?.n ?? 0,scheduled_posts:posts?.n ?? 0,pending_approvals:pending?.n ?? 0},source:"live_d1_records",email_sending_enabled:false,social_publishing_enabled:false});
+});
+
 type AiTask = "research_summary" | "lead_fit" | "email_draft" | "reply_classification" | "social_draft";
 const AETHER_BUSINESS_CONTEXT = `
 AETHER-TRADE is a B2B provider of custom AI agents and trade-operations workflow automation.
@@ -462,7 +627,7 @@ app.post("/api/ai/draft", async (c) => {
   }
 });
 
-app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
+app.notFound((c) => c.req.path.startsWith("/api/") ? jsonError("API route not found.", 404) : c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
   console.error("Revenue OS API error", error.message);
   return c.json({ error: "Internal server error" }, 500);
