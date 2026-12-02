@@ -2,7 +2,7 @@
 
 **Reviewed:** 2026-12-03  
 **Reference:** AETHER Revenue OS PRD v1.0  
-**Status:** Private deployed foundation; core workflow implementation in progress. Not yet initial-release ready.
+**Status:** Core workflow code merged and schema applied; production dashboard deployment and integration runtime checks still pending. Not yet initial-release ready.
 
 ## Verified infrastructure
 
@@ -14,6 +14,8 @@
 - Migration 0003 (multi-market settings and country targets) was applied and its tables verified on 2026-12-03.
 - Existing production website, Mailflare, Sellbird and outreach AI Workers were not modified.
 - PR #11 (AETHER business context) was merged after CI passed.
+- PR #12 (core workflow APIs and dashboard screens) was merged after dashboard build and API/dashboard type-check passed; main-branch CI also passed.
+- Migration 0004 (research, campaigns, email/social drafts, events, suppressions and unique company-domain index) was applied to the dedicated D1 and all six new tables plus the unique index were verified.
 
 ## Module-by-module
 
@@ -23,11 +25,11 @@
 | Lead discovery | Manual CRM lead creation and market targeting exist | No live public-source discovery provider. Add source-backed discovery/import only after a provider is selected and verified |
 | Company research | Workers AI can analyze operator-supplied information; research reports can be stored in PR #12 | No autonomous web research/source retrieval; source verification and evidence parsing remain manual |
 | CRM | Company/contact/lead/deal/activity/task list + create APIs and UI | Update/archive flows, robust duplicate detection, full pipeline stage editor, search/filter and suppression-aware contact lifecycle |
-| Email Studio | Draft persistence and approval-request flow in PR #12 | Mailflare adapter, dedicated scoped key, authenticated read-only runtime test, approved send executor, idempotency and event reconciliation are not complete |
-| Campaigns | Campaign create/list in PR #12 | Membership/recipient selection, campaign progress and performance tracking |
-| Social Studio | Platform-specific drafts and approval review in PR #12 | Platform OAuth/API adapters, media management, publishing and performance APIs; publishing remains disabled |
-| Content Calendar | Displays saved social posts with proposed dates in PR #12 | Calendar grid, editing/rescheduling and timezone handling |
-| Analytics | Live D1 counts in PR #12 | Date/country filters, conversion funnel, event ingestion and campaign/social metrics |
+| Email Studio | Draft persistence and approval-request flow merged; database migration 0004 applied | Mailflare adapter, dedicated scoped key, authenticated read-only runtime test, approved send executor, idempotency and event reconciliation are not complete |
+| Campaigns | Campaign create/list merged; database migration 0004 applied | Membership/recipient selection, campaign progress and performance tracking |
+| Social Studio | Platform-specific drafts and approval review merged; database migration 0004 applied | Platform OAuth/API adapters, media management, publishing and performance APIs; publishing remains disabled |
+| Content Calendar | Displays saved social posts with proposed dates; database migration 0004 applied | Calendar grid, editing/rescheduling and timezone handling |
+| Analytics | Live D1 counts implemented; database migration 0004 applied | Date/country filters, conversion funnel, event ingestion and campaign/social metrics |
 | Approvals / audit | Approval request and approve/reject review with audit events | External action execution is intentionally not enabled; concurrency/idempotency hardening and complete audit coverage |
 | Integrations | Mailflare contract documented; existing AI Worker source inspected read-only | Runtime auth verification and server-side adapters; verify credentials without exposing secret values |
 | Settings | Static operational notes and Markets & Locations settings | Integration controls, user/role management, security configuration UI |
@@ -47,13 +49,11 @@
 
 ## Pending release gates
 
-1. Merge PR #12 only after CI passes on its latest commit.
-2. Apply migration 0004 to the dedicated Revenue OS D1 and verify every new table.
-3. Deploy the merged dashboard/API using the existing manual deployment workflow.
-4. Verify Access login, /api/me, CRM, markets, AI draft, email/social draft, approval review and analytics in the live private dashboard.
-5. Implement and test a server-only Mailflare adapter using a dedicated least-privilege API key; do not send to real prospects during tests.
-6. Choose a permitted public company-data/search source for lead discovery. No universal, verified zero-cost provider is currently connected.
-7. Add automated unit/integration tests for migration, duplicate handling, suppression, approval enforcement, idempotency, and API authorization.
+1. Deploy the merged dashboard/API using the existing manual deployment workflow.
+2. Verify Access login, /api/me, CRM, markets, AI draft, email/social draft, approval review and analytics in the live private dashboard.
+3. Implement and test a server-only Mailflare adapter using a dedicated least-privilege API key; do not send to real prospects during tests.
+4. Choose a permitted public company-data/search source for lead discovery. No universal, verified zero-cost provider is currently connected.
+5. Add automated unit/integration tests for migration, duplicate handling, suppression, approval enforcement, idempotency, and API authorization.
 
 ## Release rule
 
