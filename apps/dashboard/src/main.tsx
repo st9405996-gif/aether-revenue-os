@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { Markets } from "./Markets";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 type Identity = { email: string; role: Role };
@@ -62,7 +63,7 @@ const formFields: Record<FormKind, { name: string; label: string; type?: string;
 
 function App() {
   const [api, setApi] = useState<ApiState>({ status: "checking" });
-  const [activeSection, setActiveSection] = useState<"overview" | "crm">("overview");
+  const [activeSection, setActiveSection] = useState<"overview" | "crm" | "markets">("overview");
   const [resource, setResource] = useState<Resource>("companies");
   const [records, setRecords] = useState<Partial<Record<Resource, Row[]>>>({});
   const [loading, setLoading] = useState(false);
@@ -165,6 +166,7 @@ function App() {
         <nav aria-label="Main navigation">
           <a className={activeSection === "overview" ? "active" : ""} href="#overview" onClick={() => setActiveSection("overview")}>Overview</a>
           <a href="#leads" onClick={() => { setActiveSection("crm"); setResource("leads"); }}>Lead Discovery</a>
+          <a className={activeSection === "markets" ? "active" : ""} href="#markets" onClick={() => setActiveSection("markets")}>Markets & Locations</a>
           <a className={activeSection === "crm" ? "active" : ""} href="#crm" onClick={() => setActiveSection("crm")}>CRM</a>
           <a href="#research">AI Research</a><a href="#email">Email Studio</a>
           <a href="#campaigns">Campaigns</a><a href="#social">Social Studio</a>
@@ -176,7 +178,7 @@ function App() {
       </aside>
       <main className="main">
         <header className="topbar">
-          <div><div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div><h1>{activeSection === "overview" ? "Overview" : "CRM workspace"}</h1></div>
+          <div><div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div><h1>{activeSection === "overview" ? "Overview" : activeSection === "markets" ? "Markets & Locations" : "CRM workspace"}</h1></div>
           <div className={`status status-${api.status}`} role="status" aria-live="polite"><i /> {statusLabel}</div>
         </header>
         {api.status === "connected" && <p className="identity">Signed in as {api.identity.email} · Role: <b>{api.identity.role}</b></p>}
@@ -202,6 +204,8 @@ function App() {
             </ol>
           </section>
         </>}
+
+        {activeSection === "markets" && <Markets canManage={api.status === "connected" && ["owner", "admin"].includes(api.identity.role)} />}
 
         {activeSection === "crm" && <section className="panel crm-panel">
           <div className="section-head crm-heading">
