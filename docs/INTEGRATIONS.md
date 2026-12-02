@@ -1,6 +1,6 @@
 # Integration Contract — Mailflare
 
-**Status:** Verified from deployed source bundle; live authenticated runtime test pending.  
+**Status:** Source contract verified; server-side scheduled-send adapter implemented behind an explicit disable-by-default flag. Dedicated credential configuration and test-mailbox runtime verification pending.  
 **Provider:** Existing Mailflare Worker.  
 **Policy:** Revenue OS integrates with Mailflare; it does not modify Mailflare.
 
