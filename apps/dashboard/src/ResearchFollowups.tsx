@@ -43,12 +43,14 @@ export function ResearchFollowups({ section, role }: Props) {
         setProspects(items);
         if (!selectedProspect && typeof items[0]?.id === "string") setSelectedProspect(items[0].id as string);
       } else {
-        const [draftData, sequenceData] = await Promise.all([
+        const [draftData, sequenceData, inboundData] = await Promise.all([
           requestJson("/api/email-drafts"),
-          requestJson("/api/followups")
+          requestJson("/api/followups"),
+          requestJson("/api/inbound-messages")
         ]);
         setDrafts(Array.isArray(draftData.drafts) ? draftData.drafts as Row[] : []);
-        setSequences(Array.isArray(sequenceData.sequences) ? sequenceData.sequences as Row[] : []);\n        setInboundMessages(Array.isArray(inboundData.messages) ? inboundData.messages as Row[] : []);
+        setSequences(Array.isArray(sequenceData.sequences) ? sequenceData.sequences as Row[] : []);
+        setInboundMessages(Array.isArray(inboundData.messages) ? inboundData.messages as Row[] : []);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this workspace.");
