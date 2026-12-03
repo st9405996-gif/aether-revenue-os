@@ -2,7 +2,7 @@
 
 **Reviewed:** 2026-12-03  
 **Reference:** AETHER Revenue OS PRD v1.0  
-**Status:** Core workflow code merged and prospecting/schedule schemas applied; latest dashboard/API changes are being CI-verified. Production deployment and Mailflare runtime configuration remain pending. Not yet initial-release ready.
+**Status:** Core workflow and two-product email strategy code merged; CI passed for PR #14. Production deployment, dashboard runtime checks and Mailflare credential/runtime configuration remain pending. Not yet initial-release ready.
 
 ## Verified infrastructure
 
@@ -25,7 +25,7 @@
 | Lead discovery | PR #13 branch adds OpenStreetMap city/industry discovery and source-backed import | Coverage is incomplete; additional permitted search provider and UI/runtime tests pending |
 | Company research | PR #13 branch adds public HTTPS homepage extraction and Workers AI evidence-based summary | Multi-page crawl, decision-maker extraction and runtime tests pending |
 | CRM | Company/contact/lead/deal/activity/task list + create APIs and UI | Update/archive flows, robust duplicate detection, full pipeline stage editor, search/filter and suppression-aware contact lifecycle |
-| Email Studio | Draft persistence and approval flow merged; PR #13 branch adds schedule records for individually approved drafts | Mailflare adapter, Cron Trigger, scheduled send executor, dedicated scoped key, idempotency and runtime verification are not complete; schedules do not send yet |
+| Email Studio | Draft persistence, approvals, AI two-product email strategy, limited demo-link insertion and guarded Mailflare scheduled-send adapter merged | Mailflare dedicated scoped key, mailbox selection/configuration and runtime verification remain pending; no automatic follow-up engine |
 | Campaigns | Campaign create/list merged; database migration 0004 applied | Membership/recipient selection, campaign progress and performance tracking |
 | Social Studio | Platform-specific drafts and approval review merged; database migration 0004 applied | Platform OAuth/API adapters, media management, publishing and performance APIs; publishing remains disabled |
 | Content Calendar | Displays saved social posts with proposed dates; database migration 0004 applied | Calendar grid, editing/rescheduling and timezone handling |
@@ -34,7 +34,7 @@
 | Integrations | Mailflare contract documented; existing AI Worker source inspected read-only | Runtime auth verification and server-side adapters; verify credentials without exposing secret values |
 | Settings | Static operational notes and Markets & Locations settings | Integration controls, user/role management, security configuration UI |
 
-## Prospecting and scheduling (merged; runtime configuration pending)\n- PR #13 merged OpenStreetMap discovery, homepage research with Workers AI, source-backed CRM import and approved email scheduling controls.\n- Migrations 0005 and 0006 were applied and verified in the dedicated D1.\n- OpenStreetMap coverage is incomplete; no Google Search or Maps provider is connected.\n- Mailflare adapter submits an individually approved draft with `scheduledAt` only when the dedicated credentials and explicit enable flag are configured. No automatic sends occur while disabled.\n- See `docs/PROSPECTING-AND-SCHEDULING.md`.\n\n## Existing integration findings
+## Prospecting and scheduling (merged; runtime configuration pending)\n- PR #13 merged OpenStreetMap discovery, homepage research with Workers AI, source-backed CRM import and approved email scheduling controls.\n- PR #14 merged the initial sales focus on Shipment Follow-Up and Document Intelligence, product/employee-size targeting preferences, product matching instructions and an editable AI email strategy flow with both limited demo links.\n- Migrations 0005 and 0006 were applied and verified in the dedicated D1.\n- OpenStreetMap coverage is incomplete; no Google Search or Maps provider is connected.\n- Mailflare adapter submits an individually approved draft with `scheduledAt` only when the dedicated credentials and explicit enable flag are configured. No automatic sends occur while disabled.\n- See `docs/PROSPECTING-AND-SCHEDULING.md`.\n\n## Existing integration findings
 
 ### Mailflare
 - Deployed source-level contract is documented in docs/INTEGRATIONS.md.
@@ -50,7 +50,7 @@
 ## Pending release gates
 
 1. Deploy the merged dashboard/API using the existing manual deployment workflow.
-2. Verify Access login, /api/me, CRM, markets, AI draft, email/social draft, approval review and analytics in the live private dashboard.
+2. Verify Access login, /api/me, CRM, markets, AI draft, two-product email strategy, email/social draft, approval review and analytics in the live private dashboard.
 3. Implement and test a server-only Mailflare adapter using a dedicated least-privilege API key; do not send to real prospects during tests.
 4. Choose a permitted public company-data/search source for lead discovery. No universal, verified zero-cost provider is currently connected.
 5. Add automated unit/integration tests for migration, duplicate handling, suppression, approval enforcement, idempotency, and API authorization.
