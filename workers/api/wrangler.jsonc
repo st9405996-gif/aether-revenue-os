@@ -11,7 +11,7 @@
     "CF_ACCESS_AUD": "070d9fd7c4e38ded95466c140df80277ccd1797b156defcb4b14c43355a22343",
     "MAILFLARE_BASE_URL": "https://mailflare.st9405996.workers.dev",
     "MAILFLARE_MAILBOX_ID": "mbx_saxl6dh4g8giNkmqwqPri",
-    "MAILFLARE_MAILBOXES_JSON": "[{\\\"id\\\":\\\"mbx_saxl6dh4g8giNkmqwqPri\\\",\\\"label\\\":\\\"Sales\\\",\\\"from\\\":\\\"sales@aethertrade.cloud\\\"}]",
+    "MAILFLARE_MAILBOXES_JSON": "[{\"id\":\"mbx_saxl6dh4g8giNkmqwqPri\",\"label\":\"Sales\",\"from\":\"sales@aethertrade.cloud\"}]",
     "MAILFLARE_SENDING_ENABLED": "false"
   },
   "assets": {
