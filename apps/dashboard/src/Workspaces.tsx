@@ -24,16 +24,16 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
   const [mailboxes,setMailboxes]=useState<Array<{id:string;label:string;from:string;country_code?:string|null}>>([]);
   function countryCodeForMarket(value:string):string|null {
     const hint=value.trim().toLowerCase();
-    if(/^(ae|are)$|\\buae\\b|united arab emirates/.test(hint)) return "AE";
-    if(/^(gb|gbr|uk)$|\\buk\\b|united kingdom|great britain|england|scotland|wales/.test(hint)) return "GB";
-    if(/^(us|usa)$|\\busa\\b|united states/.test(hint)) return "US";
+    if(/^(ae|are)$|\buae\b|united arab emirates/.test(hint)) return "AE";
+    if(/^(gb|gbr|uk)$|\buk\b|united kingdom|great britain|england|scotland|wales/.test(hint)) return "GB";
+    if(/^(us|usa)$|\busa\b|united states/.test(hint)) return "US";
     return /^[A-Z]{2}$/.test(value.trim())?value.trim().toUpperCase():null;
   }
   function mailboxForMarket(value:string) {
     const code=countryCodeForMarket(value);
     if(!code) return undefined;
     return mailboxes.find(m=>m.country_code===code) ??
-      mailboxes.find(m=>code==="AE"?/uae/i.test(m.label+" "+m.from):code==="GB"?/\\buk\\b|united kingdom/i.test(m.label+" "+m.from):code==="US"?/usa|united states/i.test(m.label+" "+m.from):false);
+      mailboxes.find(m=>code==="AE"?/uae/i.test(m.label+" "+m.from):code==="GB"?/\buk\b|united kingdom/i.test(m.label+" "+m.from):code==="US"?/usa|united states/i.test(m.label+" "+m.from):false);
   }
   const canWrite=role!=="viewer";
   const canApprove=role==="owner"||role==="admin";
