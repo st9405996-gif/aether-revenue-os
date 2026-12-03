@@ -9,6 +9,7 @@ const inboundMigration = readFileSync("migrations/0008_mailflare_inbound_message
 
 test("inbound webhook is separately authenticated and idempotent", () => {
   assert.match(worker, /app\.post\("\/api\/webhooks\/mailflare"/);
+  assert.match(worker, /app\.get\("\/api\/inbound-messages"/);
   assert.match(worker, /MAILFLARE_WEBHOOK_SECRET/);
   assert.match(worker, /INSERT OR IGNORE INTO inbound_messages/);
   assert.match(inboundMigration, /UNIQUE\(provider, provider_event_id\)/);
@@ -28,7 +29,8 @@ test("dashboard exposes multi-page research and follow-up management", () => {
   assert.match(dashboard, /research-pages/);
   assert.match(dashboard, /decision-makers/);
   assert.match(dashboard, /Create follow-up sequence/);
-  assert.match(dashboard, /Mark reply received/);\n  assert.match(dashboard, /Recent inbound messages/);
+  assert.match(dashboard, /Mark reply received/);
+  assert.match(dashboard, /Recent inbound messages/);
   assert.match(workspaces, /ResearchFollowups/);
   assert.match(workspaces, /mailbox_id/);
 });
