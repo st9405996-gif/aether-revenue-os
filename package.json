@@ -3,9 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "workspaces": ["apps/dashboard", "workers/api"],
+  "workspaces": [
+    "apps/dashboard",
+    "workers/api"
+  ],
   "scripts": {
     "build": "npm run build --workspace @aether/dashboard",
-    "typecheck": "npm run typecheck --workspace @aether/api && npm run typecheck --workspace @aether/dashboard"
+    "typecheck": "npm run typecheck --workspace @aether/api && npm run typecheck --workspace @aether/dashboard",
+    "test": "node --test tests/*.test.mjs && node scripts/test-d1-migrations.mjs"
   }
 }
