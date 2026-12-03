@@ -152,3 +152,14 @@ No API key or credential value belongs in this repository.
 - Adding a country requires creating its Mailflare mailbox, granting the dedicated API key access to that mailbox, and adding one configuration entry with its country code. No code change is required for additional countries.
 - Country matching is a convenience, not a compliance or deliverability check. No automatic sender rotation is performed.
 - Keep `MAILFLARE_SENDING_ENABLED=false` until the owner has completed adult/legal review and a separately authorized test workflow. The dashboard feature only selects a sender for drafts; it does not enable sending.
+
+
+Example configuration shape (IDs and addresses below are illustrative; use the actual mailbox records provisioned in Mailflare):
+
+```json
+[
+  { "id": "mailbox-id-ae", "label": "UAE Sales", "from": "uae-sales@example.com", "country_code": "AE" },
+  { "id": "mailbox-id-gb", "label": "UK Sales", "from": "uk-sales@example.com", "country_code": "GB" },
+  { "id": "mailbox-id-us", "label": "USA Sales", "from": "usa-sales@example.com", "country_code": "US" }
+]
+```
