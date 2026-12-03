@@ -7,12 +7,14 @@ const dashboard = readFileSync("apps/dashboard/src/ResearchFollowups.tsx", "utf8
 const workspaces = readFileSync("apps/dashboard/src/Workspaces.tsx", "utf8");
 const inboundMigration = readFileSync("migrations/0008_mailflare_inbound_messages.sql", "utf8");
 
-test("inbound webhook is separately authenticated and idempotent", () => {
-  assert.match(worker, /app\.post\("\/api\/webhooks\/mailflare"/);
-  assert.match(worker, /app\.get\("\/api\/inbound-messages"/);
-  assert.match(worker, /MAILFLARE_WEBHOOK_SECRET/);
+test("inbound sync uses Mailflare's official read API and is scheduled", () => {
+  assert.match(worker, /app\.post\("\\/api\\/mailflare\\/sync-inbound"/);
+  assert.match(worker, /\\/api\\/v1\\/messages/);
+  assert.match(worker, /direction/);
+  assert.match(worker, /Authorization:"Bearer "\\+env\\.MAILFLARE_API_TOKEN/);
   assert.match(worker, /INSERT OR IGNORE INTO inbound_messages/);
-  assert.match(inboundMigration, /UNIQUE\(provider, provider_event_id\)/);
+  assert.match(worker, /scheduled\\(/);
+  assert.match(inboundMigration, /UNIQUE\\(provider, provider_event_id\\)/);
 });
 
 test("reply matching uses exact outbound provider message ID", () => {
