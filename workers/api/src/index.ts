@@ -1053,7 +1053,7 @@ app.post("/api/followups/:id/replied",async(c)=>{
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(now,id),
     c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id),
-    c.env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'manual',?,'reply','received',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,"manual:"+id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now) VALUES (?,?,'reply',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now),
+    c.env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'manual',?,'reply','received',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,"manual:"+id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now),
     c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'followup.sequence.replied','followup_sequence',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({future_steps_cancelled:true}),now)
   ]);
   return c.json({id,status:"replied",future_steps_cancelled:true,provider_cancellation:"not_requested"});
