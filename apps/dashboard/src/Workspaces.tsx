@@ -47,6 +47,21 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
   useEffect(()=>{void load();},[section]);
   useEffect(()=>{if(section!=="email")return;fetch("/api/mailflare/mailboxes",{credentials:"same-origin",headers:{Accept:"application/json"}}).then(async r=>{const d=await r.json() as {mailboxes?:Array<{id:string;label?:string;from?:string}>};if(r.ok)setMailboxes((d.mailboxes??[]).map(m=>({id:m.id,label:m.label??m.id,from:m.from??""})));}).catch(()=>setMailboxes([]));},[section]);
 
+  async function sendMailflareTest() {
+    if(role!=="owner"||busy) return;
+    setBusy(true);setError("");setNotice("");
+    try {
+      const response=await fetch("/api/mailflare/test-email",{method:"POST",credentials:"same-origin",headers:{Accept:"application/json"}});
+      const data=await response.json() as {error?:string;status?:string;recipient?:string;message_id?:string;delivery?:string};
+      if(!response.ok) throw new Error(data.error||"Mailflare test failed.");
+      setNotice("Mailflare accepted one test email for "+(data.recipient??"the signed-in owner")+". Message ID: "+(data.message_id??"not supplied")+". Provider acceptance is not delivery confirmation.");
+    } catch(e) {
+      setError(e instanceof Error?e.message:"Mailflare test failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function post(path:string,payload:Row) {
     setBusy(true);setError("");setNotice("");
     try {
@@ -161,7 +176,7 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
     {section==="calendar"&&<p className="muted-note">Calendar view lists saved social drafts and proposed schedule dates. Nothing is published automatically.</p>}
     {section==="analytics"&&<div className="grid workspace-metrics">{Object.entries(metrics).map(([k,v])=><article className="panel metric" key={k}><span>{k.replaceAll("_"," ")}</span><b>{String(v)}</b><small>Live D1 records</small></article>)}</div>}
     {section==="approvals"&&<p className="muted-note">Approving a draft does not execute an external action. A separate verified integration and explicit send/publish control is required.</p>}
-    {section==="integrations"&&<div className="integration-list"><p><b>Mailflare</b> — API contract documented; authenticated runtime test pending; sending disabled.</p><p><b>Sellbird AI</b> — reuse assessment pending; no live integration asserted.</p><p><b>Workers AI</b> — draft generation configured; runtime availability should be tested in the dashboard.</p><p><b>Social platforms</b> — draft-only; publishing adapters and permissions not configured.</p></div>}
+    {section==="integrations"&&<div className="integration-list"><p><b>Mailflare</b> — test-only send is restricted to the signed-in owner; campaign sending remains disabled.</p>{role==="owner"&&<><p className="muted-note">This sends exactly one test message from the configured Sales mailbox to your signed-in owner email. It does not enable campaign sending.</p><button className="primary-button" onClick={sendMailflareTest} disabled={busy}> {busy?"Sending test…":"Send one test email to my account"} </button></>}<p><b>Sellbird AI</b> — reuse assessment pending; no live integration asserted.</p><p><b>Workers AI</b> — draft generation configured; runtime availability should be tested in the dashboard.</p><p><b>Social platforms</b> — draft-only; publishing adapters and permissions not configured.</p></div>}
     {section==="settings"&&<div className="integration-list"><p>Private Cloudflare Access gate and server-side JWT/email allowlist are enabled.</p><p>Production sending and social publishing remain disabled by default.</p><p>Market quotas and location targeting are configured under Markets & Locations.</p></div>}
     {section!=="analytics"&&section!=="integrations"&&section!=="settings"&&section!=="calendar"&&busy&&<p className="empty-state">Loading…</p>}
     {section!=="analytics"&&section!=="integrations"&&section!=="settings"&&rows.length===0&&!busy&&<p className="empty-state">No records yet.</p>}
