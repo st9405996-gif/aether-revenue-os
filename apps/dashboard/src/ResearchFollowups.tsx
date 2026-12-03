@@ -21,6 +21,7 @@ export function ResearchFollowups({ section, role }: Props) {
   const [prospects, setProspects] = useState<Row[]>([]);
   const [drafts, setDrafts] = useState<Row[]>([]);
   const [sequences, setSequences] = useState<Row[]>([]);
+  const [inboundMessages, setInboundMessages] = useState<Row[]>([]);
   const [selectedProspect, setSelectedProspect] = useState("");
   const [selectedOriginal, setSelectedOriginal] = useState("");
   const [selectedSteps, setSelectedSteps] = useState<string[]>([]);
@@ -47,7 +48,7 @@ export function ResearchFollowups({ section, role }: Props) {
           requestJson("/api/followups")
         ]);
         setDrafts(Array.isArray(draftData.drafts) ? draftData.drafts as Row[] : []);
-        setSequences(Array.isArray(sequenceData.sequences) ? sequenceData.sequences as Row[] : []);
+        setSequences(Array.isArray(sequenceData.sequences) ? sequenceData.sequences as Row[] : []);\n        setInboundMessages(Array.isArray(inboundData.messages) ? inboundData.messages as Row[] : []);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this workspace.");
@@ -170,6 +171,13 @@ export function ResearchFollowups({ section, role }: Props) {
         </div>
         <div className="form-actions"><button className="primary-button" disabled={busy || !selectedOriginal || selectedSteps.length === 0 || selectedSteps.some(id => { const n=Number(delays[id] ?? "3"); return !Number.isInteger(n)||n<2||n>30; })}>Create follow-up sequence</button></div>
       </form>}
+      <h3>Recent inbound messages ({inboundMessages.length})</h3>
+      {inboundMessages.length === 0 ? <p className="empty-state">No inbound messages received yet.</p> :
+        <div className="workspace-list">{inboundMessages.map(m => <article className="panel workspace-row" key={String(m.id)}>
+          <b>{String(m.sender_email)}</b><span>{String(m.subject ?? "(no subject)")}</span><span>Received: {String(m.received_at)}</span>
+          <span>{m.matched_email_draft_id ? "Matched to an outbound draft" : "Unmatched — manual review needed"}</span>
+          <p className="workspace-copy">{String(m.body_text ?? "")}</p>
+        </article>)}</div>}
       <h3>Sequences ({sequences.length})</h3>
       {sequences.length === 0 ? <p className="empty-state">No follow-up sequences yet.</p> :
         <div className="workspace-list">{sequences.map(s => <article className="panel workspace-row" key={String(s.id)}>
