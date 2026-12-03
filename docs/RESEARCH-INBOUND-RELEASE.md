@@ -36,7 +36,7 @@ Send `Authorization: Bearer <MAILFLARE_WEBHOOK_SECRET>` over HTTPS. Event IDs ar
 ## Database
 Migration `0008_mailflare_inbound_messages.sql` adds an idempotent inbound-message store. It is additive and does not alter existing tables. It must be applied to the `aether-revenue-os` D1 database before deploying the webhook-enabled Worker.
 
-Migration 0007 was applied directly through the D1 query API. Verify Wrangler's migration ledger before running `wrangler d1 migrations apply`; do not blindly replay earlier migrations.
+Migrations 0001–0007 were applied directly through the D1 query API. The production database currently has no `d1_migrations` ledger table. Do **not** run `wrangler d1 migrations apply` against production: it would attempt to replay earlier migrations, including the non-idempotent 0006 `ALTER TABLE` statements. Apply 0008 once through the Cloudflare D1 query API after review, then continue using the same controlled manual migration process unless a migration-ledger baseline is safely established.
 
 ## Safety and test policy
 - Email sending remains disabled unless explicitly enabled in Worker configuration.
