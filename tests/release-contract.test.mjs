@@ -21,7 +21,8 @@ test("inbound sync uses Mailflare's official read API and is scheduled", () => {
 
 test("reply matching uses exact provider Message-ID and verifies the sender", () => {
   assert.ok(worker.includes("WHERE provider_message_id=? LIMIT 1"));
-  assert.ok(worker.includes("normalizeMessageId(inReplyTo)"));
+  assert.ok(worker.includes("...(inReplyTo?[inReplyTo]:[])"));
+  assert.ok(worker.includes(".map(normalizeMessageId)"));
   assert.ok(worker.includes("message.references"));
   assert.ok(worker.includes("draft.recipient_email?.toLowerCase()===sender.toLowerCase()"));
   assert.ok(!worker.includes("event_data_json"));
