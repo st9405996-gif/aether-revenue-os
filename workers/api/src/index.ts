@@ -15,7 +15,6 @@ interface Env {
   MAILFLARE_MAILBOX_ID?: string;
   MAILFLARE_MAILBOXES_JSON?: string;
   MAILFLARE_SENDING_ENABLED?: string;
-  MAILFLARE_WEBHOOK_SECRET?: string;
 }
 type Identity = { email: string; role: Role };
 type AppEnv = { Bindings: Env; Variables: { identity: Identity } };
@@ -76,43 +75,94 @@ function validEnum(value: unknown, values: string[]): boolean {
   return typeof value === "string" && values.includes(value);
 }
 
-app.get("/health", (c) => c.json({ status: "ok", service: "aether-revenue-os-api" }));
 
-// Public Mailflare webhook; it uses a dedicated shared secret instead of Cloudflare Access.
-app.post("/api/webhooks/mailflare", async (c) => {
-  const secret=c.env.MAILFLARE_WEBHOOK_SECRET?.trim();
-  if(!secret) return jsonError("Mailflare inbound webhook is not configured.",503);
-  if((c.req.header("Authorization")??"")!=="Bearer "+secret) return jsonError("Invalid webhook credentials.",401);
-  const body=await c.req.json<unknown>().catch(()=>null);
-  if(!isRecord(body)) return jsonError("Invalid webhook payload.",400);
-  const data=isRecord(body.data)?body.data:body;
-  const eventId=textValue(body.event_id??body.id,200);
-  const eventType=textValue(body.event_type??body.type,100);
-  const messageId=textValue(data.message_id??data.messageId,300);
-  const inReplyTo=textValue(data.in_reply_to??data.inReplyTo,300);
-  const sender=safeEmail(data.from??data.sender_email);
-  const recipient=safeEmail(data.to??data.recipient_email);
-  if(!eventId||!eventType||!messageId||!sender||!recipient||!/(inbound|received|reply)/i.test(eventType)) return jsonError("Required inbound event fields are missing or unsupported.",400);
-  const now=textValue(data.received_at??data.receivedAt,80)??new Date().toISOString();
-  const draft=inReplyTo?await c.env.DB.prepare("SELECT id FROM email_drafts WHERE provider_message_id=? LIMIT 1").bind(inReplyTo).first():null;
-  const matchedDraftId=draft?.id??null;
-  const insert=await c.env.DB.prepare("INSERT OR IGNORE INTO inbound_messages (id,provider,provider_event_id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id,created_at) VALUES (?,'Mailflare',?,?,?,?,?,?,?,?,?,?)")
-    .bind(crypto.randomUUID(),eventId,messageId,inReplyTo,sender,recipient,textValue(data.subject,500),textValue(data.text??data.body,20000),now,matchedDraftId,new Date().toISOString()).run();
-  if(!insert.meta.changes) return c.json({received:true,duplicate:true,matched:!!matchedDraftId});
-  let localSequenceCancelled=false;
-  if(matchedDraftId){
-    const seq=await c.env.DB.prepare("SELECT id FROM followup_sequences WHERE original_draft_id=? AND status='active' LIMIT 1").bind(matchedDraftId).first();
-    localSequenceCancelled=!!seq;
-    await c.env.DB.batch([
-      c.env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'Mailflare',?,'reply','received',?,?)")
-        .bind(crypto.randomUUID(),matchedDraftId,eventId,JSON.stringify({inbound_message_id:messageId,from:sender,subject:textValue(data.subject,500)}),now),
-      ...(seq?[c.env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(now,seq.id),c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,seq.id)]:[]),
-      c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-webhook','mailflare.inbound.reply','email_draft',?,?,?)")
-        .bind(crypto.randomUUID(),matchedDraftId,JSON.stringify({provider_event_id:eventId,sequence_id:seq?.id??null,local_followups_cancelled:!!seq}),now)
-    ]);
+type MailflareApiMessage = {
+  id?: unknown;
+  providerMessageId?: unknown;
+  direction?: unknown;
+  fromAddr?: unknown;
+  toAddr?: unknown;
+  subject?: unknown;
+  snippet?: unknown;
+  textBody?: unknown;
+  createdAt?: unknown;
+  inReplyTo?: unknown;
+};
+
+function normalizeMessageId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized=value.trim().replace(/^<|>$/g,"").toLowerCase();
+  return normalized || null;
+}
+
+function extractAddress(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const bracket=value.match(/<([^<>]+)>/);
+  return safeEmail(bracket?.[1] ?? value);
+}
+
+async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;received:number;matched:number;sequences_cancelled:number}> {
+  if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN) throw new Error("Mailflare base URL and API token are required for inbound sync.");
+  const base=new URL(env.MAILFLARE_BASE_URL);
+  if(base.protocol!=="https:") throw new Error("Mailflare base URL must use HTTPS.");
+  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
+  if(env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>;
+  else if(env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:env.MAILFLARE_MAILBOX_ID}];
+  if(!Array.isArray(mailboxes)||!mailboxes.length||mailboxes.some(m=>!m||typeof m.id!=="string"||!m.id.trim())) throw new Error("A valid Mailflare mailbox allowlist is required for inbound sync.");
+  let received=0,matched=0,sequencesCancelled=0;
+  for(const mailbox of mailboxes){
+    const getMessages=async(direction:"inbound"|"outbound")=>{
+      const url=new URL("/api/v1/messages",base);
+      url.searchParams.set("mailboxId",mailbox.id);
+      url.searchParams.set("direction",direction);
+      url.searchParams.set("limit","100");
+      const response=await fetch(url,{headers:{Authorization:"Bearer "+env.MAILFLARE_API_TOKEN,Accept:"application/json"},signal:AbortSignal.timeout(12000)});
+      const payload=await response.json().catch(()=>({})) as {messages?:MailflareApiMessage[];error?:string};
+      if(!response.ok) throw new Error("Mailflare "+direction+" message lookup failed ("+response.status+"): "+(payload.error??"API request rejected"));
+      return Array.isArray(payload.messages)?payload.messages:[];
+    };
+    const [inboundRows,outboundRows]=await Promise.all([getMessages("inbound"),getMessages("outbound")]);
+    const outboundByProviderId=new Map<string,string>();
+    for(const row of outboundRows){
+      if(typeof row.id==="string"&&typeof row.providerMessageId==="string"){
+        const key=normalizeMessageId(row.providerMessageId);
+        if(key) outboundByProviderId.set(key,row.id);
+      }
+    }
+    for(const message of inboundRows){
+      if(typeof message.id!=="string"||message.direction!=="inbound") continue;
+      const sender=extractAddress(message.fromAddr);
+      const recipient=extractAddress(message.toAddr);
+      if(!sender||!recipient) continue;
+      const inReplyTo=typeof message.inReplyTo==="string"?message.inReplyTo:null;
+      const linkedMailflareId=inReplyTo?outboundByProviderId.get(normalizeMessageId(inReplyTo)??""):undefined;
+      const draft=linkedMailflareId?await env.DB.prepare("SELECT id FROM email_drafts WHERE provider_message_id=? LIMIT 1").bind(linkedMailflareId).first<{id:string}>():null;
+      const matchedDraftId=draft?.id??null;
+      const receivedAt=typeof message.createdAt==="string"&&Number.isFinite(Date.parse(message.createdAt))?new Date(message.createdAt).toISOString():new Date().toISOString();
+      const inserted=await env.DB.prepare("INSERT OR IGNORE INTO inbound_messages (id,provider,provider_event_id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id,created_at) VALUES (?,'Mailflare',?,?,?,?,?,?,?,?,?,?)")
+        .bind(crypto.randomUUID(),"inbound:"+message.id,message.id,inReplyTo,sender,recipient,textValue(message.subject,500),textValue(message.textBody??message.snippet,20000),receivedAt,matchedDraftId,new Date().toISOString()).run();
+      if(!inserted.meta.changes) continue;
+      received++;
+      if(!matchedDraftId) continue;
+      matched++;
+      const sequence=await env.DB.prepare("SELECT id FROM followup_sequences WHERE original_draft_id=? AND status='active' LIMIT 1").bind(matchedDraftId).first<{id:string}>();
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'Mailflare',?,'reply','received',?,?)")
+          .bind(crypto.randomUUID(),matchedDraftId,"inbound:"+message.id,JSON.stringify({mailflare_message_id:message.id,mailbox_id:mailbox.id,from:sender,subject:textValue(message.subject,500)}),receivedAt),
+        ...(sequence?[
+          env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(receivedAt,sequence.id),
+          env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(receivedAt,sequence.id)
+        ]:[]),
+        env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-poller','mailflare.inbound.reply','email_draft',?,?,?)")
+          .bind(crypto.randomUUID(),matchedDraftId,JSON.stringify({mailbox_id:mailbox.id,mailflare_message_id:message.id,sequence_id:sequence?.id??null,local_followups_cancelled:!!sequence}),receivedAt)
+      ]);
+      if(sequence) sequencesCancelled++;
+    }
   }
-  return c.json({received:true,duplicate:false,matched:!!matchedDraftId,local_followups_cancelled:localSequenceCancelled});
-});
+  return {mailboxes:mailboxes.length,received,matched,sequences_cancelled:sequencesCancelled};
+}
+
+app.get("/health", (c) => c.json({ status: "ok", service: "aether-revenue-os-api" }));
 
 app.use("/api/*", async (c, next) => {
   const teamDomain = c.env.CF_ACCESS_TEAM_DOMAIN?.trim();
@@ -877,6 +927,20 @@ app.post("/api/prospecting/:id/import", async (c) => {
   ]);
   return c.json({company_id:companyId,status:"imported",source_url:prospect.source_url},201);
 });
+app.post("/api/mailflare/sync-inbound",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can sync inbound messages.",403);
+  try {
+    const result=await syncMailflareInbound(c.env);
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'mailflare.inbound.sync','integration','mailflare',?,?)")
+      .bind(crypto.randomUUID(),identity.email,JSON.stringify(result),new Date().toISOString()).run();
+    return c.json({status:"synced",...result});
+  } catch(error) {
+    console.error("Mailflare inbound sync failed",error instanceof Error?error.message:"unknown");
+    return jsonError("Mailflare inbound sync failed. Check the API key read permission, mailbox access and base URL.",503);
+  }
+});
+
 app.get("/api/inbound-messages", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view inbound messages.",403);
@@ -1080,4 +1144,10 @@ app.onError((error, c) => {
   return c.json({ error: "Internal server error" }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN) return;
+    ctx.waitUntil(syncMailflareInbound(env).catch(error=>console.error("Scheduled Mailflare inbound sync failed",error instanceof Error?error.message:"unknown")));
+  }
+};
