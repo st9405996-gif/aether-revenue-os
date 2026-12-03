@@ -22,7 +22,7 @@ type Resource = "companies" | "contacts" | "leads" | "deals" | "activities" | "t
 
 const app = new Hono<AppEnv>();
 
-function jsonError(message: string, status: 400 | 401 | 403 | 404 | 409 | 500 | 502 | 503) {
+function jsonError(message: string, status: 400 | 401 | 403 | 404 | 409 | 429 | 500 | 502 | 503) {
   return new Response(JSON.stringify({ error: message }), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" }
