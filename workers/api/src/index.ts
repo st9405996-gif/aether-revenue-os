@@ -665,7 +665,8 @@ app.post("/api/ai/email-strategy", async (c) => {
       ], max_tokens: 1100
     });
     const raw = typeof ai.response === "string" ? ai.response : JSON.stringify(ai);
-    const cleaned = raw.replace(new RegExp("^" + String.fromCharCode(96).repeat(3) + "(?:json)?\\\\s*", "i"), "").replace(new RegExp("\\\\s*" + String.fromCharCode(96).repeat(3) + "$"), "").trim();
+    const fence = String.fromCharCode(96).repeat(3);
+    const cleaned = raw.trim().replace(new RegExp("^" + fence + "(?:json)?\\s*", "i"), "").replace(new RegExp("\\s*" + fence + "$"), "").trim();
     let generated: Record<string, unknown>;
     try { generated = JSON.parse(cleaned) as Record<string, unknown>; }
     catch { return jsonError("AI returned an unreadable draft. Retry once or simplify the company evidence.", 502); }
