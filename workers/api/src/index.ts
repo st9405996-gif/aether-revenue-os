@@ -953,6 +953,69 @@ app.post("/api/prospecting/:id/import", async (c) => {
   ]);
   return c.json({company_id:companyId,status:"imported",source_url:prospect.source_url},201);
 });
+app.post("/api/mailflare/test-email",async(c)=>{
+  const identity=c.get("identity");
+  if(identity.role!=="owner") return jsonError("Only the workspace owner can run the Mailflare test.",403);
+  const recipient=safeEmail(identity.email);
+  if(!recipient) return jsonError("The signed-in owner email is invalid.",400);
+  if(!c.env.MAILFLARE_BASE_URL||!c.env.MAILFLARE_API_TOKEN)
+    return jsonError("Mailflare base URL or API token is not configured.",503);
+  let mailboxes: MailflareMailbox[]=[];
+  try {
+    if(c.env.MAILFLARE_MAILBOXES_JSON) mailboxes=parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);
+    else if(c.env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];
+  } catch {
+    return jsonError("Mailflare mailbox allowlist is invalid.",503);
+  }
+  const mailbox=mailboxes.find(item=>typeof item.id==="string"&&item.id.trim()&&safeEmail(item.from));
+  if(!mailbox||!safeEmail(mailbox.from))
+    return jsonError("A configured Mailflare mailbox with an approved sender address is required.",503);
+  let base: URL;
+  try { base=new URL(c.env.MAILFLARE_BASE_URL); }
+  catch { return jsonError("Mailflare base URL is invalid.",503); }
+  if(base.protocol!=="https:") return jsonError("Mailflare base URL must use HTTPS.",503);
+
+  const now=new Date();
+  const recent=await c.env.DB.prepare("SELECT id FROM audit_logs WHERE actor_email=? AND action='mailflare.test.email' AND created_at>? LIMIT 1")
+    .bind(identity.email,new Date(now.getTime()-10*60*1000).toISOString()).first();
+  if(recent) return jsonError("A Mailflare test email was already attempted in the last 10 minutes. Check the mailbox before retrying.",429);
+
+  const subject="AETHER-TRADE — Mailflare Connection Test";
+  const text="This is a one-time test email from AETHER Revenue OS. It verifies that the configured Mailflare API key can send from the approved Sales mailbox. A provider acceptance is not a guarantee of inbox delivery.";
+  const url=new URL("/api/v1/send",base);
+  let providerStatus=0;
+  let providerMessageId:string|null=null;
+  try {
+    const response=await fetch(url,{method:"POST",headers:{
+      Authorization:"Bearer "+c.env.MAILFLARE_API_TOKEN,
+      "Content-Type":"application/json",
+      Accept:"application/json"
+    },body:JSON.stringify({from:safeEmail(mailbox.from),to:recipient,subject,text,mailboxId:mailbox.id}),signal:AbortSignal.timeout(15000)});
+    providerStatus=response.status;
+    const payload=await response.json().catch(()=>({})) as {messageId?:unknown;error?:unknown};
+    if(!response.ok) {
+      await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'mailflare.test.email','integration','mailflare',?,?)")
+        .bind(crypto.randomUUID(),identity.email,JSON.stringify({status:"rejected",http_status:response.status,recipient}),new Date().toISOString()).run();
+      console.error("Mailflare test email rejected",response.status,typeof payload.error==="string"?payload.error:"provider rejected request");
+      return jsonError("Mailflare rejected the test email (HTTP "+response.status+"). Check the API key send permission and Sales mailbox authorization.",502);
+    }
+    if(typeof payload.messageId!=="string"||!payload.messageId.trim()) {
+      await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'mailflare.test.email','integration','mailflare',?,?)")
+        .bind(crypto.randomUUID(),identity.email,JSON.stringify({status:"ambiguous",http_status:providerStatus,recipient}),new Date().toISOString()).run();
+      return jsonError("Mailflare returned no message ID. The send outcome is ambiguous; do not retry immediately.",502);
+    }
+    providerMessageId=payload.messageId;
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'mailflare.test.email','integration','mailflare',?,?)")
+      .bind(crypto.randomUUID(),identity.email,JSON.stringify({status:"accepted",http_status:providerStatus,recipient,message_id:providerMessageId,mailbox_id:mailbox.id}),new Date().toISOString()).run();
+    return c.json({status:"accepted",recipient,message_id:providerMessageId,delivery:"provider_accepted_not_delivery_confirmed"});
+  } catch(error) {
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'mailflare.test.email','integration','mailflare',?,?)")
+      .bind(crypto.randomUUID(),identity.email,JSON.stringify({status:"ambiguous",http_status:providerStatus||null,recipient}),new Date().toISOString()).run();
+    console.error("Mailflare test email request failed",error instanceof Error?error.message:"unknown");
+    return jsonError("Mailflare test request failed or timed out. Check the Mailflare message store before retrying.",502);
+  }
+});
+
 app.post("/api/mailflare/sync-inbound",async(c)=>{
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can sync inbound messages.",403);
