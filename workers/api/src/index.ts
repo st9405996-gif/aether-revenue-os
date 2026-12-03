@@ -136,8 +136,8 @@ async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;receive
       if(!sender||!recipient) continue;
       const inReplyTo=typeof message.inReplyTo==="string"?message.inReplyTo:null;
       const linkedMailflareId=inReplyTo?outboundByProviderId.get(normalizeMessageId(inReplyTo)??""):undefined;
-      const draft=linkedMailflareId?await env.DB.prepare("SELECT id FROM email_drafts WHERE provider_message_id=? LIMIT 1").bind(linkedMailflareId).first<{id:string}>():null;
-      const matchedDraftId=draft?.id??null;
+      const draft=linkedMailflareId?await env.DB.prepare("SELECT id,recipient_email FROM email_drafts WHERE provider_message_id=? LIMIT 1").bind(linkedMailflareId).first<{id:string;recipient_email:string|null}>():null;
+      const matchedDraftId=draft&&draft.recipient_email?.toLowerCase()===sender.toLowerCase()?draft.id:null;
       const receivedAt=typeof message.createdAt==="string"&&Number.isFinite(Date.parse(message.createdAt))?new Date(message.createdAt).toISOString():new Date().toISOString();
       const inserted=await env.DB.prepare("INSERT OR IGNORE INTO inbound_messages (id,provider,provider_event_id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id,created_at) VALUES (?,'Mailflare',?,?,?,?,?,?,?,?,?,?)")
         .bind(crypto.randomUUID(),"inbound:"+message.id,message.id,inReplyTo,sender,recipient,textValue(message.subject,500),textValue(message.textBody??message.snippet,20000),receivedAt,matchedDraftId,new Date().toISOString()).run();
@@ -1147,7 +1147,7 @@ app.onError((error, c) => {
 export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN) return;
+    if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN||(!env.MAILFLARE_MAILBOXES_JSON&&!env.MAILFLARE_MAILBOX_ID)) return;
     ctx.waitUntil(syncMailflareInbound(env).catch(error=>console.error("Scheduled Mailflare inbound sync failed",error instanceof Error?error.message:"unknown")));
   }
 };
