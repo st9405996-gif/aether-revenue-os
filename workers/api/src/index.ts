@@ -99,8 +99,10 @@ app.post("/api/webhooks/mailflare", async (c) => {
   const insert=await c.env.DB.prepare("INSERT OR IGNORE INTO inbound_messages (id,provider,provider_event_id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id,created_at) VALUES (?,'Mailflare',?,?,?,?,?,?,?,?,?,?)")
     .bind(crypto.randomUUID(),eventId,messageId,inReplyTo,sender,recipient,textValue(data.subject,500),textValue(data.text??data.body,20000),now,matchedDraftId,new Date().toISOString()).run();
   if(!insert.meta.changes) return c.json({received:true,duplicate:true,matched:!!matchedDraftId});
+  let localSequenceCancelled=false;
   if(matchedDraftId){
     const seq=await c.env.DB.prepare("SELECT id FROM followup_sequences WHERE original_draft_id=? AND status='active' LIMIT 1").bind(matchedDraftId).first();
+    localSequenceCancelled=!!seq;
     await c.env.DB.batch([
       c.env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'Mailflare',?,'reply','received',?,?)")
         .bind(crypto.randomUUID(),matchedDraftId,eventId,JSON.stringify({inbound_message_id:messageId,from:sender,subject:textValue(data.subject,500)}),now),
@@ -109,7 +111,7 @@ app.post("/api/webhooks/mailflare", async (c) => {
         .bind(crypto.randomUUID(),matchedDraftId,JSON.stringify({provider_event_id:eventId,sequence_id:seq?.id??null,local_followups_cancelled:!!seq}),now)
     ]);
   }
-  return c.json({received:true,duplicate:false,matched:!!matchedDraftId,local_followups_cancelled:!!matchedDraftId});
+  return c.json({received:true,duplicate:false,matched:!!matchedDraftId,local_followups_cancelled:localSequenceCancelled});
 });
 
 app.use("/api/*", async (c, next) => {
