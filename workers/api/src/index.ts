@@ -965,6 +965,57 @@ app.get("/api/prospecting/:id/decision-makers",async(c)=>{
   const rows=await c.env.DB.prepare("SELECT id,full_name,job_title,source_url,evidence_text,confidence,created_at FROM prospect_decision_makers WHERE prospect_id=? ORDER BY created_at DESC").bind(c.req.param("id")).all();
   return c.json({decision_makers:rows.results??[],note:"Public-source names only. No contact email is inferred or guessed."});
 });
+app.get("/api/followups",async(c)=>{
+  const rows=await c.env.DB.prepare("SELECT s.id,s.recipient_email,s.status,s.created_at,s.updated_at,COUNT(st.id) AS step_count FROM followup_sequences s LEFT JOIN followup_steps st ON st.sequence_id=s.id GROUP BY s.id ORDER BY s.created_at DESC LIMIT 100").all();
+  return c.json({sequences:rows.results??[]});
+});
+app.post("/api/followups",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can create follow-up sequences.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!textValue(body.original_draft_id,100)||!Array.isArray(body.steps)||body.steps.length<1||body.steps.length>3) return jsonError("Provide an approved original draft and 1-3 follow-up drafts.",400);
+  const original=await c.env.DB.prepare("SELECT id,status,recipient_email FROM email_drafts WHERE id=?").bind(body.original_draft_id).first<{id:string;status:string;recipient_email:string|null}>();
+  if(!original||original.status!=="approved"||!original.recipient_email) return jsonError("Original draft must be individually approved and have a recipient.",400);
+  const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE").bind(original.recipient_email).first();
+  if(suppressed) return jsonError("Recipient is suppressed.",403);
+  const steps:Array<{draft_id:string;delay_days:number}>=[];
+  for(const raw of body.steps){
+    if(!isRecord(raw)||!textValue(raw.draft_id,100)||typeof raw.delay_days!=="number"||!Number.isInteger(raw.delay_days)||raw.delay_days<2||raw.delay_days>30) return jsonError("Each step requires a draft_id and delay_days between 2 and 30.",400);
+    const draft=await c.env.DB.prepare("SELECT id,status,recipient_email FROM email_drafts WHERE id=?").bind(raw.draft_id).first<{id:string;status:string;recipient_email:string|null}>();
+    if(!draft||draft.status!=="approved"||draft.recipient_email?.toLowerCase()!==original.recipient_email.toLowerCase()) return jsonError("Every follow-up draft must be individually approved for the same recipient.",400);
+    steps.push({draft_id:draft.id,delay_days:raw.delay_days});
+  }
+  const id=crypto.randomUUID(),now=new Date().toISOString();
+  await c.env.DB.prepare("INSERT INTO followup_sequences (id,original_draft_id,recipient_email,status,created_by,created_at,updated_at) VALUES (?,?,?,'active',?,?,?)").bind(id,original.id,original.recipient_email,identity.email,now,now).run();
+  for(let i=0;i<steps.length;i++){
+    await c.env.DB.prepare("INSERT INTO followup_steps (id,sequence_id,step_number,email_draft_id,delay_days,status,created_at,updated_at) VALUES (?,?,?,?,?,'approved',?,?)").bind(crypto.randomUUID(),id,i+1,steps[i].draft_id,steps[i].delay_days,now,now).run();
+  }
+  await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'followup.sequence.created','followup_sequence',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({steps:steps.length,recipient:original.recipient_email}),now).run();
+  return c.json({id,status:"active",steps:steps.length,automatic_sending:false,notice:"Sequence created. Each step is individually approved; scheduling remains a separate owner action."},201);
+});
+app.post("/api/followups/:id/replied",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can mark a reply.",403);
+  const id=c.req.param("id"),now=new Date().toISOString();
+  const seq=await c.env.DB.prepare("SELECT id,original_draft_id FROM followup_sequences WHERE id=?").bind(id).first<{id:string;original_draft_id:string}>();
+  if(!seq) return jsonError("Follow-up sequence not found.",404);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(now,id),
+    c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id),
+    c.env.DB.prepare("INSERT INTO email_events (id,email_draft_id,event_type,event_data_json,created_at) VALUES (?,?,'reply',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'followup.sequence.replied','followup_sequence',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({future_steps_cancelled:true}),now)
+  ]);
+  return c.json({id,status:"replied",future_steps_cancelled:true,provider_cancellation:"not_requested"});
+});
+app.post("/api/followups/:id/pause",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can pause sequences.",403);
+  const id=c.req.param("id"),now=new Date().toISOString();
+  const result=await c.env.DB.prepare("UPDATE followup_sequences SET status='paused',updated_at=? WHERE id=? AND status='active'").bind(now,id).run();
+  if(!result.meta.changes) return jsonError("Active follow-up sequence not found.",404);
+  await c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id).run();
+  return c.json({id,status:"paused",future_steps_cancelled:true});
+});
 app.notFound((c) => c.req.path.startsWith("/api/") ? jsonError("API route not found.", 404) : c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
   console.error("Revenue OS API error", error.message);
