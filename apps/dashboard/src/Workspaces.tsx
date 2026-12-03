@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ResearchFollowups } from "./ResearchFollowups";
 
 type Section = "prospecting" | "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings";
 type Role = "owner" | "admin" | "operator" | "viewer";
@@ -20,6 +21,7 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
   const [notice,setNotice]=useState("");
   const [form,setForm]=useState<Record<string,string>>({});
   const [emailStrategy,setEmailStrategy]=useState<Row|null>(null);
+  const [mailboxes,setMailboxes]=useState<Array<{id:string;label:string;from:string}>>([]);
   const canWrite=role!=="viewer";
   const canApprove=role==="owner"||role==="admin";
 
@@ -43,6 +45,7 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
     finally{setBusy(false);}
   }
   useEffect(()=>{void load();},[section]);
+  useEffect(()=>{if(section!=="email")return;fetch("/api/mailflare/mailboxes",{credentials:"same-origin",headers:{Accept:"application/json"}}).then(async r=>{const d=await r.json() as {mailboxes?:Array<{id:string;label?:string;from?:string}>};if(r.ok)setMailboxes((d.mailboxes??[]).map(m=>({id:m.id,label:m.label??m.id,from:m.from??""})));}).catch(()=>setMailboxes([]));},[section]);
 
   async function post(path:string,payload:Row) {
     setBusy(true);setError("");setNotice("");
@@ -88,7 +91,7 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
     if(!form.schedule_at) {setError("Choose a schedule time first.");return;}
     setBusy(true);setError("");
     try {
-      const response=await fetch("/api/email-drafts/"+encodeURIComponent(id)+"/schedule",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({scheduled_at:new Date(form.schedule_at).toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone})});
+      const response=await fetch("/api/email-drafts/"+encodeURIComponent(id)+"/schedule",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({scheduled_at:new Date(form.schedule_at).toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,...(form.mailbox_id?{mailbox_id:form.mailbox_id}:{})})});
       const data=await response.json() as {error?:string;notice?:string};
       if(!response.ok) throw new Error(data.error||"Could not schedule draft.");
       setNotice(data.notice||"Mailflare accepted the scheduled message.");await load();
@@ -127,7 +130,7 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
 
   const field=(key:string,label:string,placeholder="",type="text")=><label className="field" key={key}>{label}<input type={type} value={form[key]??""} placeholder={placeholder} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}/></label>;
   const card=(row:Row)=><article className="panel workspace-row" key={String(row.id)}>{Object.entries(row).filter(([k,v])=>v!==null&&v!==undefined&&!["id","created_by","updated_at","created_at","approval_id","provider_message_id","external_post_id","body_text","content"].includes(k)).slice(0,6).map(([k,v])=><div className="workspace-value" key={k}><small>{k.replaceAll("_"," ")}</small><b>{String(v)}</b></div>)}{typeof row.subject==="string"&&<p><b>{row.subject}</b></p>}{typeof row.body_text==="string"&&<p className="workspace-copy">{row.body_text}</p>}{typeof row.content==="string"&&<p className="workspace-copy">{row.content}</p>}{row.status==="draft"&&typeof row.id==="string"&&(section==="email"||section==="social")&&canWrite&&<button className="secondary-button" disabled={busy} onClick={()=>void requestApproval(row.id as string,section==="email"?"email":"social")}>Request approval</button>}{section==="prospecting"&&typeof row.id==="string"&&<div className="form-actions"><button className="secondary-button" disabled={busy} onClick={()=>void researchProspect(row.id as string)}>Research website</button><button className="secondary-button" disabled={busy||row.status==="imported"} onClick={()=>void importProspect(row.id as string)}>Import to CRM</button></div>}
-    {section==="email"&&row.status==="approved"&&typeof row.id==="string"&&canApprove&&<div className="form-actions"><label className="field">Schedule approved draft<input type="datetime-local" value={form.schedule_at??""} onChange={e=>setForm(v=>({...v,schedule_at:e.target.value}))}/></label><button className="secondary-button" disabled={busy||!form.schedule_at} onClick={()=>void scheduleEmail(row.id as string)}>Queue schedule</button></div>}
+    {section==="email"&&row.status==="approved"&&typeof row.id==="string"&&canApprove&&<div className="form-actions"><label className="field">Schedule approved draft<input type="datetime-local" value={form.schedule_at??""} onChange={e=>setForm(v=>({...v,schedule_at:e.target.value}))}/></label>{mailboxes.length>0&&<label className="field">Mailflare sender mailbox<select value={form.mailbox_id??(mailboxes.length===1?mailboxes[0].id:"")} onChange={e=>setForm(v=>({...v,mailbox_id:e.target.value}))}><option value="">Select mailbox</option>{mailboxes.map(m=><option key={m.id} value={m.id}>{m.label} · {m.from}</option>)}</select></label>}<button className="secondary-button" disabled={busy||!form.schedule_at||(mailboxes.length>1&&!form.mailbox_id)} onClick={()=>void scheduleEmail(row.id as string)}>Queue schedule</button></div>}
     {row.status==="pending"&&typeof row.id==="string"&&section==="approvals"&&canApprove&&<div className="form-actions"><button className="secondary-button" disabled={busy} onClick={()=>void review(row.id as string,"rejected")}>Reject</button><button className="primary-button" disabled={busy} onClick={()=>void review(row.id as string,"approved")}>Approve</button></div>}</article>;
 
   return <section className="panel crm-panel workspace-panel">
@@ -164,5 +167,6 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
     {section!=="analytics"&&section!=="integrations"&&section!=="settings"&&rows.length===0&&!busy&&<p className="empty-state">No records yet.</p>}
     {section!=="analytics"&&section!=="integrations"&&section!=="settings"&&<div className="workspace-list">{rows.filter(row=>section!=="calendar"||Boolean(row.scheduled_at)).map(card)}</div>}
     {!canWrite&&<p className="muted-note">Viewer role is read-only.</p>}
+    {(section==="prospecting"||section==="email")&&<ResearchFollowups section={section} role={role}/>}
   </section>;
 }
