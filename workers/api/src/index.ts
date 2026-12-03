@@ -13,6 +13,7 @@ interface Env {
   MAILFLARE_BASE_URL?: string;
   MAILFLARE_API_TOKEN?: string;
   MAILFLARE_MAILBOX_ID?: string;
+  MAILFLARE_MAILBOXES_JSON?: string;
   MAILFLARE_SENDING_ENABLED?: string;
 }
 type Identity = { email: string; role: Role };
@@ -846,13 +847,21 @@ app.get("/api/email-schedules", async (c) => {
 app.post("/api/email-drafts/:id/schedule", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can schedule approved drafts.",403);
-  if(c.env.MAILFLARE_SENDING_ENABLED!=="true"||!c.env.MAILFLARE_BASE_URL||!c.env.MAILFLARE_API_TOKEN||!c.env.MAILFLARE_MAILBOX_ID)
-    return jsonError("Mailflare scheduled sending is not configured or is disabled. A dedicated send-scoped API key, base URL, mailbox ID and owner enablement are required.",503);
+  if(c.env.MAILFLARE_SENDING_ENABLED!=="true"||!c.env.MAILFLARE_BASE_URL||!c.env.MAILFLARE_API_TOKEN)
+    return jsonError("Mailflare scheduled sending is not configured or is disabled. A dedicated send-scoped API key, base URL, mailbox allowlist and owner enablement are required.",503);
   let base:URL;
   try { base=new URL(c.env.MAILFLARE_BASE_URL); if(base.protocol!=="https:") throw new Error("https required"); }
   catch { return jsonError("Mailflare base URL must be a valid HTTPS URL.",503); }
+  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
+  try {
+    if(c.env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(c.env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>;
+    else if(c.env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];
+  } catch { return jsonError("Mailflare mailbox allowlist secret is invalid JSON.",503); }
+  if(!Array.isArray(mailboxes)||!mailboxes.length||mailboxes.some(m=>!m||typeof m.id!=="string"||!m.id.trim())) return jsonError("No valid Mailflare mailbox is configured.",503);
   const id=c.req.param("id"),body=await c.req.json<unknown>().catch(()=>null);
   if(!isRecord(body)||typeof body.scheduled_at!=="string") return jsonError("Provide scheduled_at as an ISO timestamp.",400);
+  const selectedMailbox=mailboxes.find(m=>m.id===body.mailbox_id)??(body.mailbox_id===undefined&&mailboxes.length===1?mailboxes[0]:undefined);
+  if(!selectedMailbox) return jsonError("Select one configured Mailflare mailbox. Automatic sender rotation is disabled.",400);
   const scheduledAt=new Date(body.scheduled_at);
   if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+5*60*1000) return jsonError("Schedule time must be at least five minutes in the future.",400);
   const draft=await c.env.DB.prepare("SELECT id,status,recipient_email,sender_email,subject,body_text FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string;recipient_email:string|null;sender_email:string|null;subject:string;body_text:string}>();
@@ -869,7 +878,7 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   try {
     const response=await fetch(new URL("/api/v1/send",base),{
       method:"POST",headers:{"Authorization":"Bearer "+c.env.MAILFLARE_API_TOKEN,"Content-Type":"application/json","Accept":"application/json"},
-      body:JSON.stringify({from:draft.sender_email,to:draft.recipient_email,subject:draft.subject,text:draft.body_text,mailboxId:c.env.MAILFLARE_MAILBOX_ID,scheduledAt:scheduledAt.toISOString()}),
+      body:JSON.stringify({from:draft.sender_email,to:draft.recipient_email,subject:draft.subject,text:draft.body_text,mailboxId:selectedMailbox.id,scheduledAt:scheduledAt.toISOString()}),
       signal:AbortSignal.timeout(15000)
     });
     const payload=await response.json().catch(()=>({})) as {messageId?:string;scheduled?:boolean;scheduledAt?:string;error?:string};
@@ -886,7 +895,7 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
       c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'email.schedule.submitted','email_draft',?,?,?)")
         .bind(crypto.randomUUID(),identity.email,id,JSON.stringify({schedule_id:scheduleId,provider:"Mailflare",provider_message_id:payload.messageId,scheduled_at:scheduledAt.toISOString()}),completedAt)
     ]);
-    return c.json({schedule_id:scheduleId,status:"scheduled",scheduled_at:scheduledAt.toISOString(),provider_message_id:payload.messageId,sending_enabled:true},201);
+    return c.json({schedule_id:scheduleId,status:"scheduled",scheduled_at:scheduledAt.toISOString(),provider_message_id:payload.messageId,mailbox_id:selectedMailbox.id,sending_enabled:true},201);
   } catch(error) {
     await c.env.DB.prepare("UPDATE email_schedules SET status='failed',provider_response_json=?,updated_at=? WHERE id=?")
       .bind(JSON.stringify({error:"Mailflare request outcome is unknown; do not retry until checked in Mailflare."}),new Date().toISOString(),scheduleId).run();
