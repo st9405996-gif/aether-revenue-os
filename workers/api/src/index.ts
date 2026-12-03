@@ -15,6 +15,7 @@ interface Env {
   MAILFLARE_MAILBOX_ID?: string;
   MAILFLARE_MAILBOXES_JSON?: string;
   MAILFLARE_SENDING_ENABLED?: string;
+  MAILFLARE_WEBHOOK_SECRET?: string;
 }
 type Identity = { email: string; role: Role };
 type AppEnv = { Bindings: Env; Variables: { identity: Identity } };
@@ -76,6 +77,40 @@ function validEnum(value: unknown, values: string[]): boolean {
 }
 
 app.get("/health", (c) => c.json({ status: "ok", service: "aether-revenue-os-api" }));
+
+// Public Mailflare webhook; it uses a dedicated shared secret instead of Cloudflare Access.
+app.post("/api/webhooks/mailflare", async (c) => {
+  const secret=c.env.MAILFLARE_WEBHOOK_SECRET?.trim();
+  if(!secret) return jsonError("Mailflare inbound webhook is not configured.",503);
+  if((c.req.header("Authorization")??"")!=="Bearer "+secret) return jsonError("Invalid webhook credentials.",401);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)) return jsonError("Invalid webhook payload.",400);
+  const data=isRecord(body.data)?body.data:body;
+  const eventId=textValue(body.event_id??body.id,200);
+  const eventType=textValue(body.event_type??body.type,100);
+  const messageId=textValue(data.message_id??data.messageId,300);
+  const inReplyTo=textValue(data.in_reply_to??data.inReplyTo,300);
+  const sender=safeEmail(data.from??data.sender_email);
+  const recipient=safeEmail(data.to??data.recipient_email);
+  if(!eventId||!eventType||!messageId||!sender||!recipient||!/(inbound|received|reply)/i.test(eventType)) return jsonError("Required inbound event fields are missing or unsupported.",400);
+  const now=textValue(data.received_at??data.receivedAt,80)??new Date().toISOString();
+  const draft=inReplyTo?await c.env.DB.prepare("SELECT id FROM email_drafts WHERE provider_message_id=? LIMIT 1").bind(inReplyTo).first():null;
+  const matchedDraftId=draft?.id??null;
+  const insert=await c.env.DB.prepare("INSERT OR IGNORE INTO inbound_messages (id,provider,provider_event_id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id,created_at) VALUES (?,'Mailflare',?,?,?,?,?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(),eventId,messageId,inReplyTo,sender,recipient,textValue(data.subject,500),textValue(data.text??data.body,20000),now,matchedDraftId,new Date().toISOString()).run();
+  if(!insert.meta.changes) return c.json({received:true,duplicate:true,matched:!!matchedDraftId});
+  if(matchedDraftId){
+    const seq=await c.env.DB.prepare("SELECT id FROM followup_sequences WHERE original_draft_id=? AND status='active' LIMIT 1").bind(matchedDraftId).first();
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'Mailflare',?,'reply','received',?,?)")
+        .bind(crypto.randomUUID(),matchedDraftId,eventId,JSON.stringify({inbound_message_id:messageId,from:sender,subject:textValue(data.subject,500)}),now),
+      ...(seq?[c.env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(now,seq.id),c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,seq.id)]:[]),
+      c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-webhook','mailflare.inbound.reply','email_draft',?,?,?)")
+        .bind(crypto.randomUUID(),matchedDraftId,JSON.stringify({provider_event_id:eventId,sequence_id:seq?.id??null,local_followups_cancelled:!!seq}),now)
+    ]);
+  }
+  return c.json({received:true,duplicate:false,matched:!!matchedDraftId,local_followups_cancelled:!!matchedDraftId});
+});
 
 app.use("/api/*", async (c, next) => {
   const teamDomain = c.env.CF_ACCESS_TEAM_DOMAIN?.trim();
@@ -840,6 +875,16 @@ app.post("/api/prospecting/:id/import", async (c) => {
   ]);
   return c.json({company_id:companyId,status:"imported",source_url:prospect.source_url},201);
 });
+app.get("/api/mailflare/mailboxes", async (c) => {
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view configured sender mailboxes.",403);
+  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
+  try { if(c.env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(c.env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>; else if(c.env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}]; }
+  catch { return jsonError("Mailflare mailbox allowlist is invalid JSON.",503); }
+  if(!Array.isArray(mailboxes)) return jsonError("Mailflare mailbox allowlist must be an array.",503);
+  return c.json({mailboxes:mailboxes.filter(m=>m&&typeof m.id==="string"&&m.id.trim()).map(m=>({id:m.id,label:m.label??m.id,from:m.from??""})),sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+
 app.get("/api/email-schedules", async (c) => {
   const rows=await c.env.DB.prepare("SELECT s.id,s.email_draft_id,s.scheduled_at,s.timezone,s.status,s.provider_message_id,s.created_at,d.recipient_email,d.subject,d.status AS draft_status FROM email_schedules s JOIN email_drafts d ON d.id=s.email_draft_id ORDER BY s.scheduled_at ASC LIMIT 100").all();
   return c.json({schedules:rows.results??[],sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true",notice:c.env.MAILFLARE_SENDING_ENABLED==="true"?"Mailflare scheduled sending is enabled for individually approved drafts.":"Mailflare scheduled sending is disabled until an owner configures the dedicated integration."});
@@ -862,6 +907,10 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   if(!isRecord(body)||typeof body.scheduled_at!=="string") return jsonError("Provide scheduled_at as an ISO timestamp.",400);
   const selectedMailbox=mailboxes.find(m=>m.id===body.mailbox_id)??(body.mailbox_id===undefined&&mailboxes.length===1?mailboxes[0]:undefined);
   if(!selectedMailbox) return jsonError("Select one configured Mailflare mailbox. Automatic sender rotation is disabled.",400);
+  if(selectedMailbox.from){
+    const senderRow=await c.env.DB.prepare("SELECT sender_email FROM email_drafts WHERE id=?").bind(c.req.param("id")).first();
+    if((senderRow?.sender_email??"").toLowerCase()!==selectedMailbox.from.toLowerCase()) return jsonError("Selected mailbox sender does not match the draft sender address.",400);
+  }
   const scheduledAt=new Date(body.scheduled_at);
   if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+5*60*1000) return jsonError("Schedule time must be at least five minutes in the future.",400);
   const draft=await c.env.DB.prepare("SELECT id,status,recipient_email,sender_email,subject,body_text FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string;recipient_email:string|null;sender_email:string|null;subject:string;body_text:string}>();
@@ -1002,7 +1051,7 @@ app.post("/api/followups/:id/replied",async(c)=>{
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(now,id),
     c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id),
-    c.env.DB.prepare("INSERT INTO email_events (id,email_draft_id,event_type,event_data_json,created_at) VALUES (?,?,'reply',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now),
+    c.env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'manual',?,'reply','received',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,"manual:"+id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now) VALUES (?,?,'reply',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now),
     c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'followup.sequence.replied','followup_sequence',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({future_steps_cancelled:true}),now)
   ]);
   return c.json({id,status:"replied",future_steps_cancelled:true,provider_cancellation:"not_requested"});
