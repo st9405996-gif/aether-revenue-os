@@ -28,7 +28,7 @@ test("dashboard exposes multi-page research and follow-up management", () => {
   assert.match(dashboard, /research-pages/);
   assert.match(dashboard, /decision-makers/);
   assert.match(dashboard, /Create follow-up sequence/);
-  assert.match(dashboard, /Mark reply received/);
+  assert.match(dashboard, /Mark reply received/);\n  assert.match(dashboard, /Recent inbound messages/);
   assert.match(workspaces, /ResearchFollowups/);
   assert.match(workspaces, /mailbox_id/);
 });
