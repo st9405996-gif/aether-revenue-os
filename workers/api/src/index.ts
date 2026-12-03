@@ -877,6 +877,13 @@ app.post("/api/prospecting/:id/import", async (c) => {
   ]);
   return c.json({company_id:companyId,status:"imported",source_url:prospect.source_url},201);
 });
+app.get("/api/inbound-messages", async (c) => {
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view inbound messages.",403);
+  const rows=await c.env.DB.prepare("SELECT id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id FROM inbound_messages ORDER BY received_at DESC LIMIT 100").all();
+  return c.json({messages:rows.results??[]});
+});
+
 app.get("/api/mailflare/mailboxes", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view configured sender mailboxes.",403);
