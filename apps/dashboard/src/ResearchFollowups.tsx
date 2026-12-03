@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 type Section = "prospecting" | "email";
@@ -79,7 +80,7 @@ export function ResearchFollowups({ section, role }: Props) {
     finally { setBusy(false); }
   }
 
-  async function createSequence(event: React.FormEvent<HTMLFormElement>) {
+  async function createSequence(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedOriginal || selectedSteps.length < 1) { setError("Choose an approved original draft and at least one approved follow-up draft."); return; }
     setBusy(true); setError(""); setNotice("");
