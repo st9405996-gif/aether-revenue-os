@@ -75,6 +75,95 @@ function validEnum(value: unknown, values: string[]): boolean {
   return typeof value === "string" && values.includes(value);
 }
 
+
+type MailflareApiMessage = {
+  id?: unknown;
+  providerMessageId?: unknown;
+  direction?: unknown;
+  fromAddr?: unknown;
+  toAddr?: unknown;
+  subject?: unknown;
+  snippet?: unknown;
+  textBody?: unknown;
+  createdAt?: unknown;
+  inReplyTo?: unknown;
+  references?: unknown;
+};
+
+function normalizeMessageId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized=value.trim().replace(/^<|>$/g,"").toLowerCase();
+  return normalized || null;
+}
+
+function extractAddress(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const bracket=value.match(/<([^<>]+)>/);
+  return safeEmail(bracket?.[1] ?? value);
+}
+
+async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;received:number;matched:number;sequences_cancelled:number}> {
+  if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN) throw new Error("Mailflare base URL and API token are required for inbound sync.");
+  const base=new URL(env.MAILFLARE_BASE_URL);
+  if(base.protocol!=="https:") throw new Error("Mailflare base URL must use HTTPS.");
+  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
+  if(env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>;
+  else if(env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:env.MAILFLARE_MAILBOX_ID}];
+  if(!Array.isArray(mailboxes)||!mailboxes.length||mailboxes.some(m=>!m||typeof m.id!=="string"||!m.id.trim())) throw new Error("A valid Mailflare mailbox allowlist is required for inbound sync.");
+  let received=0,matched=0,sequencesCancelled=0;
+  for(const mailbox of mailboxes){
+    const getMessages=async(direction:"inbound"|"outbound")=>{
+      const url=new URL("/api/v1/messages",base);
+      url.searchParams.set("mailboxId",mailbox.id);
+      url.searchParams.set("direction",direction);
+      url.searchParams.set("limit","100");
+      const response=await fetch(url,{headers:{Authorization:"Bearer "+env.MAILFLARE_API_TOKEN,Accept:"application/json"},signal:AbortSignal.timeout(12000)});
+      const payload=await response.json().catch(()=>({})) as {messages?:MailflareApiMessage[];error?:string};
+      if(!response.ok) throw new Error("Mailflare "+direction+" message lookup failed ("+response.status+"): "+(payload.error??"API request rejected"));
+      return Array.isArray(payload.messages)?payload.messages:[];
+    };
+    const [inboundRows,outboundRows]=await Promise.all([getMessages("inbound"),getMessages("outbound")]);
+    const outboundByProviderId=new Map<string,string>();
+    for(const row of outboundRows){
+      if(typeof row.id==="string"&&typeof row.providerMessageId==="string"){
+        const key=normalizeMessageId(row.providerMessageId);
+        if(key) outboundByProviderId.set(key,row.id);
+      }
+    }
+    for(const message of inboundRows){
+      if(typeof message.id!=="string"||message.direction!=="inbound") continue;
+      const sender=extractAddress(message.fromAddr);
+      const recipient=extractAddress(message.toAddr);
+      if(!sender||!recipient) continue;
+      const inReplyTo=typeof message.inReplyTo==="string"?message.inReplyTo:null;
+      const referenceIds=typeof message.references==="string"?message.references.split(/\s+/).filter(Boolean):[];
+      const linkedMailflareId=[...(inReplyTo?[inReplyTo]:[]),...referenceIds].map(normalizeMessageId).filter((value):value is string=>!!value).map(value=>outboundByProviderId.get(value)).find((value):value is string=>!!value);
+      const draft=linkedMailflareId?await env.DB.prepare("SELECT id,recipient_email FROM email_drafts WHERE provider_message_id=? LIMIT 1").bind(linkedMailflareId).first<{id:string;recipient_email:string|null}>():null;
+      const matchedDraftId=draft&&draft.recipient_email?.toLowerCase()===sender.toLowerCase()?draft.id:null;
+      const receivedAt=typeof message.createdAt==="string"&&Number.isFinite(Date.parse(message.createdAt))?new Date(message.createdAt).toISOString():new Date().toISOString();
+      const inserted=await env.DB.prepare("INSERT OR IGNORE INTO inbound_messages (id,provider,provider_event_id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id,created_at) VALUES (?,'Mailflare',?,?,?,?,?,?,?,?,?,?)")
+        .bind(crypto.randomUUID(),"inbound:"+message.id,message.id,inReplyTo,sender,recipient,textValue(message.subject,500),textValue(message.textBody??message.snippet,20000),receivedAt,matchedDraftId,new Date().toISOString()).run();
+      if(!inserted.meta.changes) continue;
+      received++;
+      if(!matchedDraftId) continue;
+      matched++;
+      const sequence=await env.DB.prepare("SELECT id FROM followup_sequences WHERE original_draft_id=? AND status='active' LIMIT 1").bind(matchedDraftId).first<{id:string}>();
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'Mailflare',?,'reply','received',?,?)")
+          .bind(crypto.randomUUID(),matchedDraftId,"inbound:"+message.id,JSON.stringify({mailflare_message_id:message.id,mailbox_id:mailbox.id,from:sender,subject:textValue(message.subject,500)}),receivedAt),
+        ...(sequence?[
+          env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(receivedAt,sequence.id),
+          env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(receivedAt,sequence.id)
+        ]:[]),
+        env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-poller','mailflare.inbound.reply','email_draft',?,?,?)")
+          .bind(crypto.randomUUID(),matchedDraftId,JSON.stringify({mailbox_id:mailbox.id,mailflare_message_id:message.id,sequence_id:sequence?.id??null,local_followups_cancelled:!!sequence}),receivedAt)
+      ]);
+      if(sequence) sequencesCancelled++;
+    }
+  }
+  return {mailboxes:mailboxes.length,received,matched,sequences_cancelled:sequencesCancelled};
+}
+
 app.get("/health", (c) => c.json({ status: "ok", service: "aether-revenue-os-api" }));
 
 app.use("/api/*", async (c, next) => {
@@ -840,6 +929,37 @@ app.post("/api/prospecting/:id/import", async (c) => {
   ]);
   return c.json({company_id:companyId,status:"imported",source_url:prospect.source_url},201);
 });
+app.post("/api/mailflare/sync-inbound",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can sync inbound messages.",403);
+  try {
+    const result=await syncMailflareInbound(c.env);
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'mailflare.inbound.sync','integration','mailflare',?,?)")
+      .bind(crypto.randomUUID(),identity.email,JSON.stringify(result),new Date().toISOString()).run();
+    return c.json({status:"synced",...result});
+  } catch(error) {
+    console.error("Mailflare inbound sync failed",error instanceof Error?error.message:"unknown");
+    return jsonError("Mailflare inbound sync failed. Check the API key read permission, mailbox access and base URL.",503);
+  }
+});
+
+app.get("/api/inbound-messages", async (c) => {
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view inbound messages.",403);
+  const rows=await c.env.DB.prepare("SELECT id,provider_message_id,in_reply_to,sender_email,recipient_email,subject,body_text,received_at,matched_email_draft_id FROM inbound_messages ORDER BY received_at DESC LIMIT 100").all();
+  return c.json({messages:rows.results??[]});
+});
+
+app.get("/api/mailflare/mailboxes", async (c) => {
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view configured sender mailboxes.",403);
+  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
+  try { if(c.env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(c.env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>; else if(c.env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}]; }
+  catch { return jsonError("Mailflare mailbox allowlist is invalid JSON.",503); }
+  if(!Array.isArray(mailboxes)) return jsonError("Mailflare mailbox allowlist must be an array.",503);
+  return c.json({mailboxes:mailboxes.filter(m=>m&&typeof m.id==="string"&&m.id.trim()).map(m=>({id:m.id,label:m.label??m.id,from:m.from??""})),sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+
 app.get("/api/email-schedules", async (c) => {
   const rows=await c.env.DB.prepare("SELECT s.id,s.email_draft_id,s.scheduled_at,s.timezone,s.status,s.provider_message_id,s.created_at,d.recipient_email,d.subject,d.status AS draft_status FROM email_schedules s JOIN email_drafts d ON d.id=s.email_draft_id ORDER BY s.scheduled_at ASC LIMIT 100").all();
   return c.json({schedules:rows.results??[],sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true",notice:c.env.MAILFLARE_SENDING_ENABLED==="true"?"Mailflare scheduled sending is enabled for individually approved drafts.":"Mailflare scheduled sending is disabled until an owner configures the dedicated integration."});
@@ -862,6 +982,10 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   if(!isRecord(body)||typeof body.scheduled_at!=="string") return jsonError("Provide scheduled_at as an ISO timestamp.",400);
   const selectedMailbox=mailboxes.find(m=>m.id===body.mailbox_id)??(body.mailbox_id===undefined&&mailboxes.length===1?mailboxes[0]:undefined);
   if(!selectedMailbox) return jsonError("Select one configured Mailflare mailbox. Automatic sender rotation is disabled.",400);
+  if(selectedMailbox.from){
+    const senderRow=await c.env.DB.prepare("SELECT sender_email FROM email_drafts WHERE id=?").bind(c.req.param("id")).first<{sender_email:string|null}>();
+    if((senderRow?.sender_email??"").toLowerCase()!==selectedMailbox.from.toLowerCase()) return jsonError("Selected mailbox sender does not match the draft sender address.",400);
+  }
   const scheduledAt=new Date(body.scheduled_at);
   if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+5*60*1000) return jsonError("Schedule time must be at least five minutes in the future.",400);
   const draft=await c.env.DB.prepare("SELECT id,status,recipient_email,sender_email,subject,body_text FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string;recipient_email:string|null;sender_email:string|null;subject:string;body_text:string}>();
@@ -1002,7 +1126,7 @@ app.post("/api/followups/:id/replied",async(c)=>{
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE followup_sequences SET status='replied',updated_at=? WHERE id=?").bind(now,id),
     c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id),
-    c.env.DB.prepare("INSERT INTO email_events (id,email_draft_id,event_type,event_data_json,created_at) VALUES (?,?,'reply',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now),
+    c.env.DB.prepare("INSERT OR IGNORE INTO email_events (id,email_draft_id,provider,provider_event_id,event_type,status,detail,occurred_at) VALUES (?,?,'manual',?,'reply','received',?,?)").bind(crypto.randomUUID(),seq.original_draft_id,"manual:"+id,JSON.stringify({source:"manual_reply_mark",sequence_id:id}),now),
     c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'followup.sequence.replied','followup_sequence',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({future_steps_cancelled:true}),now)
   ]);
   return c.json({id,status:"replied",future_steps_cancelled:true,provider_cancellation:"not_requested"});
@@ -1022,4 +1146,10 @@ app.onError((error, c) => {
   return c.json({ error: "Internal server error" }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN||(!env.MAILFLARE_MAILBOXES_JSON&&!env.MAILFLARE_MAILBOX_ID)) return;
+    ctx.waitUntil(syncMailflareInbound(env).catch(error=>console.error("Scheduled Mailflare inbound sync failed",error instanceof Error?error.message:"unknown")));
+  }
+};

@@ -25,3 +25,5 @@ jobs:
         run: npm run build
       - name: Type-check workspaces
         run: npm run typecheck
+      - name: Test release contracts and local D1 migrations
+        run: npm test
