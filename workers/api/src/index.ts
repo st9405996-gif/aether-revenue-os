@@ -85,14 +85,6 @@ function mailboxCountryCode(mailbox: MailflareMailbox): string | null {
   return null;
 }
 
-function countryCodeFromMarket(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const hint = value.trim().toLowerCase();
-  if (/^(ae|are)$|\buae\b|united arab emirates/.test(hint)) return "AE";
-  if (/^(gb|gbr|uk)$|\buk\b|united kingdom|great britain|england|scotland|wales/.test(hint)) return "GB";
-  if (/^(us|usa|united states)$|\busa\b|united states of america/.test(hint)) return "US";
-  return /^[A-Z]{2}$/.test(value.trim()) ? value.trim().toUpperCase() : null;
-}
 
 /**
  * Cloudflare may expose a JSON-configured binding as an already-parsed object,
