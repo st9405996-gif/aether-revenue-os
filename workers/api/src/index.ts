@@ -71,6 +71,30 @@ function textValue(value: unknown, max = 2000): string | null {
   const trimmed = value.trim();
   return trimmed && trimmed.length <= max ? trimmed : null;
 }
+
+type MailflareMailbox = { id: string; label?: string; from?: string };
+
+/**
+ * Cloudflare may expose a JSON-configured binding as an already-parsed object,
+ * while text bindings arrive as JSON strings. Accept both shapes so a binding
+ * type change cannot make inbound sync fail at JSON.parse("[object Object]").
+ */
+function parseMailflareMailboxes(value: unknown): MailflareMailbox[] {
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      throw new Error("Mailflare mailbox allowlist must contain valid JSON.");
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0 ||
+      parsed.some((mailbox) => !isRecord(mailbox) ||
+        typeof mailbox.id !== "string" || !mailbox.id.trim())) {
+    throw new Error("A valid Mailflare mailbox allowlist is required.");
+  }
+  return parsed as MailflareMailbox[];
+}
 function validEnum(value: unknown, values: string[]): boolean {
   return typeof value === "string" && values.includes(value);
 }
@@ -106,10 +130,10 @@ async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;receive
   if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN) throw new Error("Mailflare base URL and API token are required for inbound sync.");
   const base=new URL(env.MAILFLARE_BASE_URL);
   if(base.protocol!=="https:") throw new Error("Mailflare base URL must use HTTPS.");
-  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
-  if(env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>;
-  else if(env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:env.MAILFLARE_MAILBOX_ID}];
-  if(!Array.isArray(mailboxes)||!mailboxes.length||mailboxes.some(m=>!m||typeof m.id!=="string"||!m.id.trim())) throw new Error("A valid Mailflare mailbox allowlist is required for inbound sync.");
+  let mailboxes: MailflareMailbox[] = [];
+  if (env.MAILFLARE_MAILBOXES_JSON) mailboxes = parseMailflareMailboxes(env.MAILFLARE_MAILBOXES_JSON);
+  else if (env.MAILFLARE_MAILBOX_ID) mailboxes = [{ id: env.MAILFLARE_MAILBOX_ID }];
+  if (!mailboxes.length) throw new Error("A valid Mailflare mailbox allowlist is required for inbound sync.");
   let received=0,matched=0,sequencesCancelled=0;
   for(const mailbox of mailboxes){
     const getMessages=async(direction:"inbound"|"outbound")=>{
@@ -953,10 +977,13 @@ app.get("/api/inbound-messages", async (c) => {
 app.get("/api/mailflare/mailboxes", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view configured sender mailboxes.",403);
-  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
-  try { if(c.env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(c.env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>; else if(c.env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}]; }
-  catch { return jsonError("Mailflare mailbox allowlist is invalid JSON.",503); }
-  if(!Array.isArray(mailboxes)) return jsonError("Mailflare mailbox allowlist must be an array.",503);
+  let mailboxes: MailflareMailbox[] = [];
+  try {
+    if (c.env.MAILFLARE_MAILBOXES_JSON) mailboxes = parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);
+    else if (c.env.MAILFLARE_MAILBOX_ID) mailboxes = [{ id: c.env.MAILFLARE_MAILBOX_ID }];
+  } catch (error) {
+    return jsonError(error instanceof Error ? error.message : "Mailflare mailbox allowlist is invalid.", 503);
+  }
   return c.json({mailboxes:mailboxes.filter(m=>m&&typeof m.id==="string"&&m.id.trim()).map(m=>({id:m.id,label:m.label??m.id,from:m.from??""})),sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"});
 });
 
@@ -972,12 +999,14 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   let base:URL;
   try { base=new URL(c.env.MAILFLARE_BASE_URL); if(base.protocol!=="https:") throw new Error("https required"); }
   catch { return jsonError("Mailflare base URL must be a valid HTTPS URL.",503); }
-  let mailboxes:Array<{id:string;label?:string;from?:string}>=[];
+  let mailboxes: MailflareMailbox[] = [];
   try {
-    if(c.env.MAILFLARE_MAILBOXES_JSON) mailboxes=JSON.parse(c.env.MAILFLARE_MAILBOXES_JSON) as Array<{id:string;label?:string;from?:string}>;
-    else if(c.env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];
-  } catch { return jsonError("Mailflare mailbox allowlist secret is invalid JSON.",503); }
-  if(!Array.isArray(mailboxes)||!mailboxes.length||mailboxes.some(m=>!m||typeof m.id!=="string"||!m.id.trim())) return jsonError("No valid Mailflare mailbox is configured.",503);
+    if (c.env.MAILFLARE_MAILBOXES_JSON) mailboxes = parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);
+    else if (c.env.MAILFLARE_MAILBOX_ID) mailboxes = [{ id: c.env.MAILFLARE_MAILBOX_ID }];
+  } catch (error) {
+    return jsonError(error instanceof Error ? error.message : "Mailflare mailbox allowlist is invalid.", 503);
+  }
+  if (!mailboxes.length) return jsonError("No valid Mailflare mailbox is configured.", 503);
   const id=c.req.param("id"),body=await c.req.json<unknown>().catch(()=>null);
   if(!isRecord(body)||typeof body.scheduled_at!=="string") return jsonError("Provide scheduled_at as an ISO timestamp.",400);
   const selectedMailbox=mailboxes.find(m=>m.id===body.mailbox_id)??(body.mailbox_id===undefined&&mailboxes.length===1?mailboxes[0]:undefined);
