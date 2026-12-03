@@ -46,7 +46,7 @@ export function ResearchFollowups({ section, role }: Props) {
         const [draftData, sequenceData, inboundData] = await Promise.all([
           requestJson("/api/email-drafts"),
           requestJson("/api/followups"),
-          requestJson("/api/inbound-messages")
+          canManage ? requestJson("/api/inbound-messages") : Promise.resolve({messages:[]})
         ]);
         setDrafts(Array.isArray(draftData.drafts) ? draftData.drafts as Row[] : []);
         setSequences(Array.isArray(sequenceData.sequences) ? sequenceData.sequences as Row[] : []);
