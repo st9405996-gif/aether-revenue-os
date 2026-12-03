@@ -101,6 +101,17 @@ export function ResearchFollowups({ section, role }: Props) {
     finally { setBusy(false); }
   }
 
+  async function syncInbound() {
+    if (!canManage) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const data=await requestJson("/api/mailflare/sync-inbound",{method:"POST"});
+      setNotice("Mailflare sync complete: "+String(data.received??0)+" new inbound messages, "+String(data.matched??0)+" matched replies.");
+      await load();
+    } catch(e) { setError(e instanceof Error?e.message:"Inbound sync failed."); }
+    finally { setBusy(false); }
+  }
+
   async function updateSequence(id: string, action: "pause" | "replied") {
     if (!canManage) return;
     setBusy(true); setError(""); setNotice("");
@@ -173,7 +184,7 @@ export function ResearchFollowups({ section, role }: Props) {
         </div>
         <div className="form-actions"><button className="primary-button" disabled={busy || !selectedOriginal || selectedSteps.length === 0 || selectedSteps.some(id => { const n=Number(delays[id] ?? "3"); return !Number.isInteger(n)||n<2||n>30; })}>Create follow-up sequence</button></div>
       </form>}
-      <h3>Recent inbound messages ({inboundMessages.length})</h3>
+      <div className="section-head"><h3>Recent inbound messages ({inboundMessages.length})</h3>{canManage&&<button className="secondary-button" disabled={busy} onClick={()=>void syncInbound()}>Sync Mailflare now</button>}</div>
       {inboundMessages.length === 0 ? <p className="empty-state">No inbound messages received yet.</p> :
         <div className="workspace-list">{inboundMessages.map(m => <article className="panel workspace-row" key={String(m.id)}>
           <b>{String(m.sender_email)}</b><span>{String(m.subject ?? "(no subject)")}</span><span>Received: {String(m.received_at)}</span>
