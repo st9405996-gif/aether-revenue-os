@@ -136,7 +136,7 @@ async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;receive
       const recipient=extractAddress(message.toAddr);
       if(!sender||!recipient) continue;
       const inReplyTo=typeof message.inReplyTo==="string"?message.inReplyTo:null;
-      const referenceIds=typeof message.references==="string"?message.references.split(/\\s+/).filter(Boolean):[];
+      const referenceIds=typeof message.references==="string"?message.references.split(/\s+/).filter(Boolean):[];
       const linkedMailflareId=[...(inReplyTo?[inReplyTo]:[]),...referenceIds].map(normalizeMessageId).filter((value):value is string=>!!value).map(value=>outboundByProviderId.get(value)).find((value):value is string=>!!value);
       const draft=linkedMailflareId?await env.DB.prepare("SELECT id,recipient_email FROM email_drafts WHERE provider_message_id=? LIMIT 1").bind(linkedMailflareId).first<{id:string;recipient_email:string|null}>():null;
       const matchedDraftId=draft&&draft.recipient_email?.toLowerCase()===sender.toLowerCase()?draft.id:null;
