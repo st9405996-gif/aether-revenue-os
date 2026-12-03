@@ -1,6 +1,9 @@
 name: Deploy Revenue OS
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -33,10 +36,8 @@ jobs:
         run: npm run typecheck
 
       # D1 migrations are intentionally not run in this workflow.
-      # CLOUDFLARE_API_TOKEN is scoped to the Revenue OS Worker only;
-      # database migrations must be applied separately with an explicitly
-      # authorized D1 credential/process before features requiring new schema
-      # are used. Do not broaden the Worker deployment token for this step.
+      # The current deployment token is scoped to Worker deployment only.
+      # Do not broaden its permissions without an explicit security review.
       - name: Deploy Worker and dashboard assets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
