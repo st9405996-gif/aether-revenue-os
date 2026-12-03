@@ -910,7 +910,7 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   const selectedMailbox=mailboxes.find(m=>m.id===body.mailbox_id)??(body.mailbox_id===undefined&&mailboxes.length===1?mailboxes[0]:undefined);
   if(!selectedMailbox) return jsonError("Select one configured Mailflare mailbox. Automatic sender rotation is disabled.",400);
   if(selectedMailbox.from){
-    const senderRow=await c.env.DB.prepare("SELECT sender_email FROM email_drafts WHERE id=?").bind(c.req.param("id")).first();
+    const senderRow=await c.env.DB.prepare("SELECT sender_email FROM email_drafts WHERE id=?").bind(c.req.param("id")).first<{sender_email:string|null}>();
     if((senderRow?.sender_email??"").toLowerCase()!==selectedMailbox.from.toLowerCase()) return jsonError("Selected mailbox sender does not match the draft sender address.",400);
   }
   const scheduledAt=new Date(body.scheduled_at);
