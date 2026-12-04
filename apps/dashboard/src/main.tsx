@@ -29,6 +29,7 @@ const formFields: Record<FormKind, { name: string; label: string; type?: string;
     { name: "name", label: "Company name", required: true },
     { name: "website", label: "Website" }, { name: "domain", label: "Domain" },
     { name: "country_code", label: "Country code (e.g. AE, GB, US)" },
+    { name: "office_location", label: "Office location / city" },
     { name: "market", label: "Market (UAE, UK, USA)" },
     { name: "industry", label: "Industry" }, { name: "employee_range", label: "Employee range" },
     { name: "notes", label: "Notes" }
