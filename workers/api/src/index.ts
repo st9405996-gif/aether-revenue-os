@@ -1361,12 +1361,13 @@ app.post("/api/mailflare/webhook",async(c)=>{
 app.get("/api/automation/status",async(c)=>{
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
-  const [settings,runs,queue]=await Promise.all([
+  const [settings,runs,queue,markets]=await Promise.all([
     c.env.DB.prepare("SELECT * FROM automation_settings WHERE id='default'").first(),
     c.env.DB.prepare("SELECT id,status,started_at,completed_at,metrics_json,error_summary FROM automation_runs ORDER BY started_at DESC LIMIT 20").all(),
-    c.env.DB.prepare("SELECT COUNT(*) AS count FROM email_drafts WHERE source_prospect_id IS NOT NULL AND status='draft'").first<{count:number}>()
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM email_drafts WHERE source_prospect_id IS NOT NULL AND status='draft'").first<{count:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM market_targets WHERE enabled=1 AND daily_target>0").first<{count:number}>()
   ]);
-  return c.json({settings,runs:runs.results??[],pending_review_count:queue?.count??0,sending_enabled:false,notice:"Automation prepares research and drafts only. It never sends or schedules outbound email."});
+  return c.json({settings,runs:runs.results??[],pending_review_count:queue?.count??0,eligible_market_count:markets?.count??0,sending_enabled:false,notice:"Automation prepares research and drafts only. It never sends or schedules outbound email."});
 });
 app.put("/api/automation/settings",async(c)=>{
   const identity=c.get("identity");
