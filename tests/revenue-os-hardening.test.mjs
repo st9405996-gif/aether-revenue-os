@@ -83,6 +83,8 @@ test("Mailflare HMAC verifier accepts valid signatures and rejects tampering", a
 
 test("public website research checks DNS and caps downloaded content", () => {
   assert.match(automation, /resolvePublicHost/);
+  assert.match(automation, /Only global-unicast 2000::\/3 is allowed/);
+  assert.match(automation, /6to4 can tunnel to non-public IPv4 ranges/);
   assert.match(automation, /readLimitedText/);
   assert.match(automation, /redirect:"manual"/);
   assert.match(automation, /Company website page exceeds the research size limit/);
