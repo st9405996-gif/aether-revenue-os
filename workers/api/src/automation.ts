@@ -31,7 +31,15 @@ function isPublicAddress(address:string):boolean {
   const mapped=/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(value);
   if(mapped)return isPublicIpv4(mapped[1]);
   if(value==="::"||value==="::1")return false;
-  return !/^(f[cd]|fe[89ab]|ff|2001:db8:)/.test(value);
+  const first=value.split(":")[0]??"";
+  if(!/^[23][0-9a-f]{0,3}$/.test(first))return false; // Only global-unicast 2000::/3 is allowed.
+  if(value.startsWith("2002:"))return false; // 6to4 can tunnel to non-public IPv4 ranges.
+  if(value.startsWith("2001:db8:"))return false; // Documentation prefix.
+  if(value.startsWith("2001:")){
+    const second=Number.parseInt(value.split(":")[1]||"0",16);
+    if(Number.isFinite(second)&&second<=0x01ff)return false; // IETF protocol/special-purpose 2001::/23 space.
+  }
+  return true;
 }
 async function resolvePublicHost(hostname:string):Promise<void>{
   const lookup=async(type:"A"|"AAAA")=>{
