@@ -16,6 +16,7 @@ interface Env {
   MAILFLARE_MAILBOX_ID?: string;
   MAILFLARE_MAILBOXES_JSON?: string;
   MAILFLARE_SENDING_ENABLED?: string;
+  MAILFLARE_WEBHOOK_SECRET?: string;
 }
 type Identity = { email: string; role: Role };
 type AppEnv = { Bindings: Env; Variables: { identity: Identity } };
@@ -1270,6 +1271,37 @@ app.post("/api/followups/:id/pause",async(c)=>{
   if(!result.meta.changes) return jsonError("Active follow-up sequence not found.",404);
   await c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id).run();
   return c.json({id,status:"paused",future_steps_cancelled:true});
+});
+app.post("/api/mailflare/webhook",async(c)=>{
+  const secret=c.env.MAILFLARE_WEBHOOK_SECRET;
+  if(!secret)return jsonError("Mailflare webhook secret is not configured.",503);
+  const declaredLength=Number(c.req.header("content-length")??"0");
+  if(declaredLength>32768)return jsonError("Webhook payload is too large.",400);
+  const raw=await c.req.text();
+  if(raw.length>32768)return jsonError("Webhook payload is too large.",400);
+  const signature=(c.req.header("X-Email-Platform-Signature")??"").trim().toLowerCase();
+  const deliveryId=(c.req.header("X-Email-Platform-Delivery")??"").trim();
+  const eventHeader=(c.req.header("X-Email-Platform-Event")??"").trim();
+  if(!signature||!deliveryId||deliveryId.length>200)return jsonError("Missing Mailflare signature or delivery identifier.",401);
+  try{
+    const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+    const bytes=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw)));
+    const expected=Array.from(bytes).map(v=>v.toString(16).padStart(2,"0")).join("");
+    if(signature.length!==expected.length)return jsonError("Invalid Mailflare webhook signature.",401);
+    let mismatch=0;for(let i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^signature.charCodeAt(i);
+    if(mismatch!==0)return jsonError("Invalid Mailflare webhook signature.",401);
+  }catch{return jsonError("Could not verify Mailflare webhook signature.",401);}
+  let payload:unknown;try{payload=JSON.parse(raw)}catch{return jsonError("Webhook payload must be valid JSON.",400);}
+  if(!isRecord(payload)||!validEnum(payload.type,["message.inbound","message.outbound","message.failed"])||payload.type!==eventHeader||!isRecord(payload.data))
+    return jsonError("Unsupported Mailflare webhook event.",400);
+  const now=new Date().toISOString();
+  const inserted=await c.env.DB.prepare("INSERT OR IGNORE INTO mailflare_webhook_events (id,delivery_id,event_type,payload_json,received_at,processing_status) VALUES (?,?,?,?,?,'recorded')")
+    .bind(crypto.randomUUID(),deliveryId,payload.type,JSON.stringify(payload.data),now).run();
+  if(inserted.meta.changes){
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-webhook','mailflare.webhook.received','mailflare_webhook_event',?,?,?)")
+      .bind(crypto.randomUUID(),deliveryId,JSON.stringify({event_type:payload.type}),now).run();
+  }
+  return c.json({status:inserted.meta.changes?"recorded":"duplicate",delivery_id:deliveryId,automatic_suppression:false},202);
 });
 app.get("/api/automation/status",async(c)=>{
   const identity=c.get("identity");
