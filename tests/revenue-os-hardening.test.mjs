@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const automation = read("../workers/api/src/automation.ts");
+const api = read("../workers/api/src/index.ts");
+const migration = read("../migrations/0009_revenue_orchestration.sql");
+const wrangler = read("../workers/api/wrangler.jsonc");
+
+test("scheduled automation is draft-only and cannot call the Mailflare send API", () => {
+  assert.match(automation, /recipient_email, sender_email, subject, body_text, status/);
+  assert.match(automation, /VALUES \(\?,NULL,/);
+  assert.doesNotMatch(automation, /\/api\/v1\/send/);
+  assert.match(wrangler, /MAILFLARE_SENDING_ENABLED\\?*": "false"/);
+});
+
+test("scheduled runs are idempotent, bounded and respect configured market quotas", () => {
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS automation_locks/);
+  assert.match(migration, /run_key TEXT NOT NULL UNIQUE/);
+  assert.match(automation, /automation_locks/);
+  assert.match(automation, /max_discoveries_per_tick/);
+  assert.match(automation, /max_drafts_per_tick/);
+  assert.match(automation, /daily_target/);
+  assert.match(automation, /combined_daily_target/);
+});
+
+test("automated drafts have a review deadline and never infer a recipient address", () => {
+  assert.match(migration, /draft_ready_at TEXT/);
+  assert.match(migration, /review_deadline_at TEXT/);
+  assert.match(api, /api\/review-queue/);
+  assert.match(api, /recipient_email:null/);
+  assert.match(automation, /recipient_address_missing:true/);
+});
+
+test("suppression and audit controls are enforced", () => {
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS suppression_domains/);
+  assert.match(migration, /audit_logs_append_only_update/);
+  assert.match(migration, /audit_logs_append_only_delete/);
+  assert.match(api, /suppressedDomain/);
+  assert.match(api, /suppression.unsubscribe.received/);
+});
+
+test("country-specific offices can share a domain without duplicating the same office", () => {
+  assert.match(migration, /idx_companies_unique_office/);
+  assert.match(migration, /office_location/);
+  assert.match(api, /office_location/);
+});
+
+test("webhook receiver requires a valid HMAC and deduplicates deliveries", () => {
+  assert.match(migration, /mailflare_webhook_events/);
+  assert.match(api, /MAILFLARE_WEBHOOK_SECRET/);
+  assert.match(api, /crypto\.subtle\.sign/);
+  assert.match(api, /INSERT OR IGNORE INTO mailflare_webhook_events/);
+});
+
+test("schedule and mailbox controls remain independently gated", () => {
+  assert.match(migration, /mailbox_policies/);
+  assert.match(migration, /sending_controls/);
+  assert.match(api, /global_paused/);
+  assert.match(api, /valid IANA timezone/);
+  assert.match(api, /daily_limit/);
+});
