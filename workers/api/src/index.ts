@@ -645,6 +645,31 @@ app.post("/api/email-drafts", async (c) => {
   return c.json({ id, status: "draft" }, 201);
 });
 
+app.patch("/api/email-drafts/:id",async(c)=>{
+  const identity=c.get("identity");
+  if(!writeRoles.includes(identity.role))return jsonError("Write access required.",403);
+  const id=c.req.param("id"),body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!textValue(body.subject,500)||!textValue(body.body_text,20000)||
+    (body.recipient_email!==undefined&&body.recipient_email!==null&&!safeEmail(body.recipient_email))||
+    (body.sender_email!==undefined&&body.sender_email!==null&&!safeEmail(body.sender_email)))
+    return jsonError("Provide a valid subject, body and optional verified recipient/sender.",400);
+  const draft=await c.env.DB.prepare("SELECT id,status FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string}>();
+  if(!draft)return jsonError("Email draft not found.",404);
+  if(draft.status!=="draft")return jsonError("Only unapproved drafts can be edited.",403);
+  const recipient=safeEmail(body.recipient_email),sender=safeEmail(body.sender_email);
+  if(recipient){
+    const emailSuppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE LIMIT 1").bind(recipient).first();
+    const domain=recipient.split("@").pop()?.toLowerCase()??"";
+    const domainSuppressed=domain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(domain,domain).first():null;
+    if(emailSuppressed||domainSuppressed)return jsonError("Recipient or recipient domain is suppressed.",403);
+  }
+  const now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE email_drafts SET recipient_email=?,sender_email=?,subject=?,body_text=?,updated_at=? WHERE id=? AND status='draft'").bind(recipient,sender,textValue(body.subject,500),textValue(body.body_text,20000),now,id),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,'email.draft.edited','email_draft',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({recipient_present:!!recipient,sender_present:!!sender}),now)
+  ]);
+  return c.json({id,status:"draft",recipient_present:!!recipient});
+});
 app.post("/api/email-drafts/:id/request-approval", async (c) => {
   const identity = c.get("identity");
   if (!writeRoles.includes(identity.role)) return jsonError("Write access required.",403);
@@ -1342,9 +1367,9 @@ app.put("/api/automation/settings",async(c)=>{
 app.get("/api/review-queue",async(c)=>{
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
-  const rows=await c.env.DB.prepare("SELECT d.id,d.subject,d.body_text,d.sender_email,d.status,d.created_at,d.draft_ready_at,d.review_deadline_at,d.source_prospect_id,p.company_name,p.website,p.city,p.country,p.source_url FROM email_drafts d LEFT JOIN prospecting_results p ON p.id=d.source_prospect_id WHERE d.source_prospect_id IS NOT NULL AND d.status='draft' ORDER BY d.review_deadline_at ASC LIMIT 100").all();
+  const rows=await c.env.DB.prepare("SELECT d.id,d.subject,d.body_text,d.sender_email,d.recipient_email,d.status,d.created_at,d.draft_ready_at,d.review_deadline_at,d.source_prospect_id,p.company_name,p.website,p.city,p.country,p.source_url FROM email_drafts d LEFT JOIN prospecting_results p ON p.id=d.source_prospect_id WHERE d.source_prospect_id IS NOT NULL AND d.status='draft' ORDER BY d.review_deadline_at ASC LIMIT 100").all();
   const now=Date.now();
-  return c.json({drafts:(rows.results??[]).map((row:any)=>({...row,review_state:row.review_deadline_at&&Date.parse(String(row.review_deadline_at))<now?"overdue":"pending",recipient_email:null,requires_human_recipient_verification:true})),count:(rows.results??[]).length,automatic_sending:false});
+  return c.json({drafts:(rows.results??[]).map((row:any)=>({...row,review_state:row.review_deadline_at&&Date.parse(String(row.review_deadline_at))<now?"overdue":"pending",requires_human_recipient_verification:true})),count:(rows.results??[]).length,automatic_sending:false});
 });
 app.get("/api/suppressions",async(c)=>{
   const identity=c.get("identity");
