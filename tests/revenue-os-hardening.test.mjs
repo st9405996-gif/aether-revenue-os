@@ -12,6 +12,14 @@ const wrangler = read("../workers/api/wrangler.jsonc");
 const webhookSecurity = read("../workers/api/src/mailflare-webhook-security.js");
 const dashboard = read("../apps/dashboard/src/AutomationWorkspace.tsx");
 
+
+test("all Workers AI workflows use the supported centralized model", () => {
+  assert.ok(api.includes('const WORKERS_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it";'));
+  assert.doesNotMatch(api, /@cf\\/meta\\/llama-3\\.1-8b-instruct/);
+  assert.equal(api.split("AI.run(WORKERS_AI_MODEL").length - 1, 4);
+  assert.ok(api.includes("model: WORKERS_AI_MODEL"));
+});
+
 test("scheduled automation is draft-only and cannot call the Mailflare send API", () => {
   assert.match(automation, /recipient_email,sender_email,subject,body_text,status/);
   assert.match(automation, /VALUES \(\?,NULL,/);
