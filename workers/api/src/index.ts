@@ -1331,6 +1331,32 @@ app.put("/api/sending-controls",async(c)=>{
   await c.env.DB.batch([c.env.DB.prepare("UPDATE sending_controls SET global_paused=?,updated_by=?,updated_at=? WHERE id='default'").bind(body.global_paused?1:0,identity.email,now),c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'sending.pause.updated', 'sending_controls', 'default', ?, ?)").bind(crypto.randomUUID(),identity.email,JSON.stringify({global_paused:body.global_paused,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"}),now)]);
   return c.json({status:"updated",global_paused:body.global_paused,effective_sending_enabled:false,notice:"The environment send flag remains disabled; this setting cannot enable outbound sending."});
 });
+app.get("/api/mailbox-policies",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  let mailboxes:MailflareMailbox[]=[];try{if(c.env.MAILFLARE_MAILBOXES_JSON)mailboxes=parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);else if(c.env.MAILFLARE_MAILBOX_ID)mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];}catch{return jsonError("Mailbox allowlist is invalid.",503);}
+  const rows=await c.env.DB.prepare("SELECT mailbox_id,country_code,timezone,daily_limit,sending_enabled,updated_by,updated_at FROM mailbox_policies").all();
+  const byId=new Map((rows.results??[]).map((row:any)=>[row.mailbox_id,row]));
+  return c.json({policies:mailboxes.map(m=>byId.get(m.id)??{mailbox_id:m.id,country_code:mailboxCountryCode(m),timezone:null,daily_limit:0,sending_enabled:0,unconfigured:true}),environment_sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+app.put("/api/mailbox-policies",async(c)=>{
+  const identity=c.get("identity");if(identity.role!=="owner")return jsonError("Only the owner can update mailbox policies.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);if(!isRecord(body)||!textValue(body.mailbox_id,200)||!Number.isInteger(body.daily_limit)||Number(body.daily_limit)<0||Number(body.daily_limit)>1000||typeof body.sending_enabled!=="boolean")return jsonError("Provide mailbox_id, daily_limit from 0 to 1000 and sending_enabled.",400);
+  let mailboxes:MailflareMailbox[]=[];try{if(c.env.MAILFLARE_MAILBOXES_JSON)mailboxes=parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);else if(c.env.MAILFLARE_MAILBOX_ID)mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];}catch{return jsonError("Mailbox allowlist is invalid.",503);}
+  const mailbox=mailboxes.find(m=>m.id===body.mailbox_id);if(!mailbox)return jsonError("Mailbox is not in the configured allowlist.",400);
+  const timezone=textValue(body.timezone,80);if(timezone){try{new Intl.DateTimeFormat("en-US",{timeZone:timezone});}catch{return jsonError("Provide a valid IANA timezone.",400);}}
+  const country=textValue(body.country_code,2)?.toUpperCase()??mailboxCountryCode(mailbox);if(country&&!/^[A-Z]{2}$/.test(country))return jsonError("country_code must be ISO alpha-2.",400);
+  const now=new Date().toISOString();
+  await c.env.DB.batch([c.env.DB.prepare("INSERT INTO mailbox_policies (mailbox_id,country_code,timezone,daily_limit,sending_enabled,updated_by,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(mailbox_id) DO UPDATE SET country_code=excluded.country_code,timezone=excluded.timezone,daily_limit=excluded.daily_limit,sending_enabled=excluded.sending_enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at").bind(mailbox.id,country,timezone,body.daily_limit,body.sending_enabled?1:0,identity.email,now),c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,'mailbox.policy.updated','mailbox',?,?,?)").bind(crypto.randomUUID(),identity.email,mailbox.id,JSON.stringify({daily_limit:body.daily_limit,sending_enabled:body.sending_enabled,timezone,country_code:country}),now)]);
+  return c.json({status:"updated",mailbox_id:mailbox.id,effective_sending_enabled:false,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+app.get("/api/domain-auth",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const raw=(c.req.query("domain")??"").trim().toLowerCase(),selector=(c.req.query("selector")??"").trim();
+  if(!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(raw))return jsonError("Provide a valid domain name.",400);
+  if(selector&&!/^[a-z0-9_-]{1,63}$/i.test(selector))return jsonError("DKIM selector contains unsupported characters.",400);
+  const lookup=async(name:string)=>{const url=new URL("https://cloudflare-dns.com/dns-query");url.searchParams.set("name",name);url.searchParams.set("type","TXT");const response=await fetch(url,{headers:{Accept:"application/dns-json"},signal:AbortSignal.timeout(8000)});if(!response.ok)throw new Error("DNS lookup failed");const payload=await response.json() as {Answer?:Array<{data?:string}>};return (payload.Answer??[]).map(a=>String(a.data??"").replace(/^"|"$/g,""));};
+  try{const [root,dmarc,dkim]=await Promise.all([lookup(raw),lookup("_dmarc."+raw),selector?lookup(selector+"._domainkey."+raw):Promise.resolve([])]);return c.json({domain:raw,spf:{status:root.some(x=>x.toLowerCase().includes("v=spf1"))?"record_found":"not_found",records:root.filter(x=>x.toLowerCase().includes("v=spf1"))},dmarc:{status:dmarc.some(x=>x.toLowerCase().includes("v=dmarc1"))?"record_found":"not_found",records:dmarc.filter(x=>x.toLowerCase().includes("v=dmarc1"))},dkim:selector?{selector,status:dkim.length?"record_found":"not_found",records:dkim}:{status:"selector_required"},evidence_only:true,notice:"DNS record presence is not proof of correct SPF/DKIM/DMARC alignment, provider configuration or inbox deliverability."});}catch{return jsonError("DNS TXT lookup failed. Retry later.",503);}
+});
 app.notFound((c) => c.req.path.startsWith("/api/") ? jsonError("API route not found.", 404) : c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
   console.error("Revenue OS API error", error.message);
