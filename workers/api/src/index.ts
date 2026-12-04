@@ -1124,7 +1124,7 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   const recipientDomain=draft.recipient_email.split("@").pop()?.toLowerCase()??"";
   const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
   if(suppressed||suppressedDomain)return jsonError("Recipient or recipient domain is suppressed.",403);
-  const timezone=textValue(body.timezone,80)??"UTC";
+  const timezone=textValue(body.timezone,80)??mailboxPolicy.timezone??"UTC";
   try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return jsonError("Provide a valid IANA timezone for the schedule.",400); }
   const now=new Date().toISOString(),scheduleId=crypto.randomUUID();
   try {
