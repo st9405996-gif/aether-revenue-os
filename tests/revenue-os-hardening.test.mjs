@@ -58,7 +58,7 @@ test("public website research checks DNS and caps downloaded content", () => {
   assert.match(automation, /resolvePublicHost/);
   assert.match(automation, /readLimitedText/);
   assert.match(automation, /redirect:"manual"/);
-  assert.match(automation, /response page exceeds the research size limit/);
+  assert.match(automation, /Company website page exceeds the research size limit/);
 });
 
 test("schedule and mailbox controls remain independently gated", () => {
