@@ -1298,11 +1298,24 @@ app.post("/api/mailflare/webhook",async(c)=>{
   const now=new Date().toISOString();
   const inserted=await c.env.DB.prepare("INSERT OR IGNORE INTO mailflare_webhook_events (id,delivery_id,event_type,payload_json,received_at,processing_status) VALUES (?,?,?,?,?,'recorded')")
     .bind(crypto.randomUUID(),deliveryId,payload.type,JSON.stringify(payload.data),now).run();
+  const stored=await c.env.DB.prepare("SELECT event_type,payload_json,processing_status FROM mailflare_webhook_events WHERE delivery_id=?").bind(deliveryId).first<{event_type:string;payload_json:string;processing_status:string}>();
+  if(!stored||stored.event_type!==payload.type)return jsonError("Webhook delivery identifier conflicts with a previously stored event.",409);
+  if(stored.processing_status==="processed")return c.json({status:"duplicate",delivery_id:deliveryId},202);
   if(inserted.meta.changes){
     await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-webhook','mailflare.webhook.received','mailflare_webhook_event',?,?,?)")
       .bind(crypto.randomUUID(),deliveryId,JSON.stringify({event_type:payload.type}),now).run();
   }
-  return c.json({status:inserted.meta.changes?"recorded":"duplicate",delivery_id:deliveryId,automatic_suppression:false},202);
+  let storedData:Record<string,unknown>={};try{storedData=JSON.parse(stored.payload_json) as Record<string,unknown>}catch{}
+  const messageId=textValue(storedData.messageId,200);
+  if(messageId&&(payload.type==="message.outbound"||payload.type==="message.failed")){
+    const nextStatus=payload.type==="message.outbound"?"sent":"failed";
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE email_schedules SET status=?,updated_at=? WHERE provider_message_id=? AND status IN ('queued','ready')").bind(nextStatus,now,messageId),
+      c.env.DB.prepare("UPDATE email_drafts SET status=?,updated_at=? WHERE provider_message_id=? AND status='approved'").bind(nextStatus,now,messageId)
+    ]);
+  }
+  await c.env.DB.prepare("UPDATE mailflare_webhook_events SET processing_status='processed',processed_at=? WHERE delivery_id=?").bind(now,deliveryId).run();
+  return c.json({status:"processed",delivery_id:deliveryId,matched_message:Boolean(messageId),automatic_suppression:false},202);
 });
 app.get("/api/automation/status",async(c)=>{
   const identity=c.get("identity");
