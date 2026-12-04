@@ -7,7 +7,7 @@ const nowIso=()=>new Date().toISOString();
 const safeText=(v:unknown,max=2000)=>typeof v==="string"&&v.trim()&&v.length<=max?v.trim():null;
 
 function forbiddenHost(host:string):boolean {
-  const h=host.toLowerCase().replace(/\\.$/,"");
+  const h=host.toLowerCase().replace(/\.$/,"");
   const wildcard=["nip.io","sslip.io","xip.io","traefik.me","localtest.me","lvh.me","localhost.run"];
   return h==="localhost"||h==="local"||h==="internal"||h==="test"||h==="home.arpa"||h.endsWith(".localhost")||h.endsWith(".local")||h.endsWith(".internal")||h.endsWith(".test")||h.endsWith(".home.arpa")||wildcard.some(x=>h===x||h.endsWith("."+x));
 }
@@ -27,7 +27,7 @@ function isPublicIpv4(value:string):boolean {
 function isPublicAddress(address:string):boolean {
   const value=address.trim().toLowerCase();
   if(!value.includes(":"))return isPublicIpv4(value);
-  const mapped=/^::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$/.exec(value);
+  const mapped=/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(value);
   if(mapped)return isPublicIpv4(mapped[1]);
   if(value==="::"||value==="::1")return false;
   return !/^(f[cd]|fe[89ab]|ff)/.test(value);
