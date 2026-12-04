@@ -92,3 +92,10 @@ CREATE TABLE IF NOT EXISTS mailflare_webhook_events (
 );
 CREATE INDEX IF NOT EXISTS idx_mailflare_webhook_events_received
   ON mailflare_webhook_events(received_at DESC);
+
+ALTER TABLE prospecting_results ADD COLUMN automation_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE prospecting_results ADD COLUMN automation_next_attempt_at TEXT;
+ALTER TABLE prospecting_results ADD COLUMN automation_processed_at TEXT;
+ALTER TABLE prospecting_results ADD COLUMN automation_error TEXT;
+CREATE INDEX IF NOT EXISTS idx_prospecting_automation_queue
+  ON prospecting_results(status, automation_processed_at, automation_next_attempt_at, created_at);
