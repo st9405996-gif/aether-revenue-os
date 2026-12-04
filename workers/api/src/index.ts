@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { jwtVerify, createRemoteJWKSet } from "jose";
+import { runRevenueAutomation } from "./automation";
+import { verifyMailflareSignature } from "./mailflare-webhook-security.js";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 interface Env {
@@ -15,6 +17,7 @@ interface Env {
   MAILFLARE_MAILBOX_ID?: string;
   MAILFLARE_MAILBOXES_JSON?: string;
   MAILFLARE_SENDING_ENABLED?: string;
+  MAILFLARE_WEBHOOK_SECRET?: string;
 }
 type Identity = { email: string; role: Role };
 type AppEnv = { Bindings: Env; Variables: { identity: Identity } };
@@ -31,7 +34,7 @@ function jsonError(message: string, status: 400 | 401 | 403 | 404 | 409 | 429 | 
 
 const resourceFields: Record<Resource, { fields: string[]; required: string[] }> = {
   companies: {
-    fields: ["name", "website", "domain", "country_code", "market", "industry", "employee_range", "notes"],
+    fields: ["name", "website", "domain", "country_code", "office_location", "market", "industry", "employee_range", "notes"],
     required: ["name"]
   },
   contacts: {
@@ -181,6 +184,17 @@ async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;receive
         .bind(crypto.randomUUID(),"inbound:"+message.id,message.id,inReplyTo,sender,recipient,textValue(message.subject,500),textValue(message.textBody??message.snippet,20000),receivedAt,matchedDraftId,new Date().toISOString()).run();
       if(!inserted.meta.changes) continue;
       received++;
+      const inboundText=(String(message.subject??"")+" "+String(message.textBody??message.snippet??"")).slice(0,20000);
+      const unsubscribeSignal=/(unsubscribe|remove me|stop emailing|do not contact|don.t contact|opt.?out)/i.test(inboundText);
+      const suppressionEmail=safeEmail(sender);
+      if(unsubscribeSignal&&suppressionEmail){
+        await env.DB.batch([
+          env.DB.prepare("INSERT OR IGNORE INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'inbound_reply','mailflare-poller',?)").bind(crypto.randomUUID(),suppressionEmail,"Unsubscribe or do-not-contact request received by email.",receivedAt),
+          env.DB.prepare("UPDATE followup_sequences SET status='suppressed',updated_at=? WHERE lower(recipient_email)=lower(?) AND status='active'").bind(receivedAt,suppressionEmail),
+          env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id IN (SELECT id FROM followup_sequences WHERE lower(recipient_email)=lower(?) AND status='suppressed') AND status IN ('approved','scheduled')").bind(receivedAt,suppressionEmail),
+          env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-poller','suppression.unsubscribe.received','email',?,?,?)").bind(crypto.randomUUID(),suppressionEmail,JSON.stringify({source:"inbound_reply",mailbox_id:mailbox.id}),receivedAt)
+        ]);
+      }
       if(!matchedDraftId) continue;
       matched++;
       const sequence=await env.DB.prepare("SELECT id FROM followup_sequences WHERE original_draft_id=? AND status='active' LIMIT 1").bind(matchedDraftId).first<{id:string}>();
@@ -377,7 +391,7 @@ app.post("/api/crm/:resource", async (c) => {
     const rawWebsite = typeof body.website === "string" ? body.website.trim() : "";
     let domain = rawDomain;
     if (!domain && rawWebsite) { try { domain = new URL(rawWebsite.startsWith("http") ? rawWebsite : "https://" + rawWebsite).hostname.toLowerCase().replace(/^www\./, ""); } catch { return jsonError("Company website must be a valid URL.", 400); } }
-    if (domain) { const duplicate = await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? OR lower(website)=? LIMIT 1").bind(domain, rawWebsite.toLowerCase()).first<{id:string;name:string}>(); if (duplicate) return jsonError("Possible duplicate company already exists: " + duplicate.name, 409); }
+    if (domain) { const countryCode = typeof body.country_code === "string" ? body.country_code.trim().toUpperCase() : ""; const officeLocation = typeof body.office_location === "string" ? body.office_location.trim() : ""; const duplicate = await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? AND lower(coalesce(country_code,''))=lower(?) AND lower(coalesce(office_location,''))=lower(?) LIMIT 1").bind(domain, countryCode, officeLocation).first<{id:string;name:string}>(); if (duplicate) return jsonError("Possible duplicate company office already exists: " + duplicate.name, 409); }
   }
   if (resource === "tasks" && Boolean(body.entity_type) !== Boolean(body.entity_id)) {
     return jsonError("Tasks must provide both entity_type and entity_id, or neither.", 400);
@@ -620,7 +634,9 @@ app.post("/api/email-drafts", async (c) => {
   const recipient = safeEmail(body.recipient_email);
   if (recipient) {
     const suppressed = await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email = ? COLLATE NOCASE LIMIT 1").bind(recipient).first();
-    if (suppressed) return jsonError("This recipient is on the suppression list; outreach is blocked.", 403);
+    const recipientDomain=recipient.split("@").pop()?.toLowerCase()??"";
+    const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
+    if (suppressed||suppressedDomain) return jsonError("This recipient or domain is on the suppression list; outreach is blocked.", 403);
   }
   const id = crypto.randomUUID(), now = new Date().toISOString();
   await c.env.DB.batch([
@@ -632,6 +648,31 @@ app.post("/api/email-drafts", async (c) => {
   return c.json({ id, status: "draft" }, 201);
 });
 
+app.patch("/api/email-drafts/:id",async(c)=>{
+  const identity=c.get("identity");
+  if(!writeRoles.includes(identity.role))return jsonError("Write access required.",403);
+  const id=c.req.param("id"),body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!textValue(body.subject,500)||!textValue(body.body_text,20000)||
+    (body.recipient_email!==undefined&&body.recipient_email!==null&&!safeEmail(body.recipient_email))||
+    (body.sender_email!==undefined&&body.sender_email!==null&&!safeEmail(body.sender_email)))
+    return jsonError("Provide a valid subject, body and optional verified recipient/sender.",400);
+  const draft=await c.env.DB.prepare("SELECT id,status FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string}>();
+  if(!draft)return jsonError("Email draft not found.",404);
+  if(draft.status!=="draft")return jsonError("Only unapproved drafts can be edited.",403);
+  const recipient=safeEmail(body.recipient_email),sender=safeEmail(body.sender_email);
+  if(recipient){
+    const emailSuppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE LIMIT 1").bind(recipient).first();
+    const domain=recipient.split("@").pop()?.toLowerCase()??"";
+    const domainSuppressed=domain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(domain,domain).first():null;
+    if(emailSuppressed||domainSuppressed)return jsonError("Recipient or recipient domain is suppressed.",403);
+  }
+  const now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE email_drafts SET recipient_email=?,sender_email=?,subject=?,body_text=?,updated_at=? WHERE id=? AND status='draft'").bind(recipient,sender,textValue(body.subject,500),textValue(body.body_text,20000),now,id),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,'email.draft.edited','email_draft',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({recipient_present:!!recipient,sender_present:!!sender}),now)
+  ]);
+  return c.json({id,status:"draft",recipient_present:!!recipient});
+});
 app.post("/api/email-drafts/:id/request-approval", async (c) => {
   const identity = c.get("identity");
   if (!writeRoles.includes(identity.role)) return jsonError("Write access required.",403);
@@ -640,7 +681,9 @@ app.post("/api/email-drafts/:id/request-approval", async (c) => {
   if (draft.status !== "draft") return jsonError("Only draft messages can request approval.",400);
   if (draft.recipient_email) {
     const suppressed = await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email = ? COLLATE NOCASE").bind(draft.recipient_email).first();
-    if (suppressed) return jsonError("Recipient is suppressed.",403);
+    const recipientDomain=draft.recipient_email.split("@").pop()?.toLowerCase()??"";
+    const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
+    if (suppressed||suppressedDomain) return jsonError("Recipient or domain is suppressed.",403);
   }
   const approvalId=crypto.randomUUID(), now=new Date().toISOString();
   await c.env.DB.batch([
@@ -953,12 +996,15 @@ app.post("/api/prospecting/:id/import", async (c) => {
   const id=c.req.param("id"),prospect=await c.env.DB.prepare("SELECT * FROM prospecting_results WHERE id=?").bind(id).first<Record<string,unknown>>();
   if(!prospect) return jsonError("Prospect not found.",404);
   const domain=String(prospect.domain??"");
-  const duplicate=await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? LIMIT 1").bind(domain).first<{id:string;name:string}>();
-  if(duplicate) return jsonError("Company already exists in CRM: "+duplicate.name,409);
+  let prospectMeta:Record<string,unknown>={};try{prospectMeta=JSON.parse(String(prospect.details_json??"{}")) as Record<string,unknown>}catch{}
+  const countryCode=typeof prospectMeta.country_code==="string"?prospectMeta.country_code.toUpperCase():null;
+  const officeLocation=String(prospect.city??"");
+  const duplicate=await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? AND lower(coalesce(country_code,''))=lower(?) AND lower(coalesce(office_location,''))=lower(?) LIMIT 1").bind(domain,countryCode??"",officeLocation).first<{id:string;name:string}>();
+  if(duplicate) return jsonError("Company office already exists in CRM: "+duplicate.name,409);
   const companyId=crypto.randomUUID(),now=new Date().toISOString();
   await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO companies (id,name,website,domain,country_code,market,industry,notes,created_by,created_at,updated_at,owner_email) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(companyId,String(prospect.company_name),String(prospect.website),domain,null,String(prospect.country),String(prospect.industry_query),"Discovered via OpenStreetMap. Source: "+String(prospect.source_url),identity.email,now,now,identity.email),
+    c.env.DB.prepare("INSERT INTO companies (id,name,website,domain,country_code,office_location,market,industry,notes,created_by,created_at,updated_at,owner_email) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(companyId,String(prospect.company_name),String(prospect.website),domain,countryCode,officeLocation,String(prospect.country),String(prospect.industry_query),"Discovered via OpenStreetMap. Source: "+String(prospect.source_url),identity.email,now,now,identity.email),
     c.env.DB.prepare("UPDATE prospecting_results SET status='imported',updated_at=? WHERE id=?").bind(now,id),
     c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'prospecting.imported','company',?,?,?)")
       .bind(crypto.randomUUID(),identity.email,companyId,JSON.stringify({prospect_id:id,source_url:prospect.source_url}),now)
@@ -1069,6 +1115,8 @@ app.get("/api/email-schedules", async (c) => {
 app.post("/api/email-drafts/:id/schedule", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can schedule approved drafts.",403);
+  const sendControl=await c.env.DB.prepare("SELECT global_paused FROM sending_controls WHERE id='default'").first<{global_paused:number}>();
+  if(!sendControl||sendControl.global_paused!==0)return jsonError("Global sending pause is active.",503);
   if(c.env.MAILFLARE_SENDING_ENABLED!=="true"||!c.env.MAILFLARE_BASE_URL||!c.env.MAILFLARE_API_TOKEN)
     return jsonError("Mailflare scheduled sending is not configured or is disabled. A dedicated send-scoped API key, base URL, mailbox allowlist and owner enablement are required.",503);
   let base:URL;
@@ -1093,17 +1141,26 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   if(!selectedMailbox) return jsonError("Choose a configured mailbox whose sender address exactly matches this draft. Add country_code to mailbox configuration for future country routing.",400);
   if(!selectedMailbox.from||selectedMailbox.from.toLowerCase()!==String(draft.sender_email??"").toLowerCase())
     return jsonError("Selected mailbox sender does not match the draft sender address.",400);
+  const mailboxPolicy=await c.env.DB.prepare("SELECT daily_limit,sending_enabled,timezone FROM mailbox_policies WHERE mailbox_id=?").bind(selectedMailbox.id).first<{daily_limit:number;sending_enabled:number;timezone:string|null}>();
+  if(!mailboxPolicy||mailboxPolicy.sending_enabled!==1||mailboxPolicy.daily_limit<1)return jsonError("This sender mailbox is disabled by its per-mailbox policy.",403);
+  const utcDay=new Date().toISOString().slice(0,10);
+  const dailyUsage=await c.env.DB.prepare("SELECT COUNT(*) AS count FROM email_schedules WHERE mailbox_id=? AND status IN ('queued','ready','sent') AND substr(created_at,1,10)=?").bind(selectedMailbox.id,utcDay).first<{count:number}>();
+  if((dailyUsage?.count??0)>=mailboxPolicy.daily_limit)return jsonError("This sender mailbox has reached its configured UTC-day scheduling limit.",429);
   const scheduledAt=new Date(body.scheduled_at);
   if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+5*60*1000) return jsonError("Schedule time must be at least five minutes in the future.",400);
   if(!draft) return jsonError("Email draft not found.",404);
   if(draft.status!=="approved") return jsonError("Only individually approved drafts can be scheduled.",403);
   if(!draft.recipient_email||!draft.sender_email) return jsonError("Draft needs both a verified recipient and sender address.",400);
-  const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE").bind(draft.recipient_email).first();
-  if(suppressed) return jsonError("Recipient is suppressed.",403);
+  const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE LIMIT 1").bind(draft.recipient_email).first();
+  const recipientDomain=draft.recipient_email.split("@").pop()?.toLowerCase()??"";
+  const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
+  if(suppressed||suppressedDomain)return jsonError("Recipient or recipient domain is suppressed.",403);
+  const timezone=textValue(body.timezone,80)??mailboxPolicy.timezone??"UTC";
+  try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return jsonError("Provide a valid IANA timezone for the schedule.",400); }
   const now=new Date().toISOString(),scheduleId=crypto.randomUUID();
   try {
-    await c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'queued',?,?,?)")
-      .bind(scheduleId,id,scheduledAt.toISOString(),textValue(body.timezone,80)??"UTC",identity.email,now,now).run();
+    await c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,mailbox_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?, 'queued',?,?,?)")
+       .bind(scheduleId,id,selectedMailbox.id,scheduledAt.toISOString(),timezone,identity.email,now,now).run();
   } catch { return jsonError("This draft already has a schedule or could not be queued.",409); }
   try {
     const response=await fetch(new URL("/api/v1/send",base),{
@@ -1207,7 +1264,9 @@ app.post("/api/followups",async(c)=>{
   const original=await c.env.DB.prepare("SELECT id,status,recipient_email FROM email_drafts WHERE id=?").bind(body.original_draft_id).first<{id:string;status:string;recipient_email:string|null}>();
   if(!original||original.status!=="approved"||!original.recipient_email) return jsonError("Original draft must be individually approved and have a recipient.",400);
   const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE").bind(original.recipient_email).first();
-  if(suppressed) return jsonError("Recipient is suppressed.",403);
+  const recipientDomain=original.recipient_email.split("@").pop()?.toLowerCase()??"";
+  const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
+  if(suppressed||suppressedDomain) return jsonError("Recipient or domain is suppressed.",403);
   const steps:Array<{draft_id:string;delay_days:number}>=[];
   for(const raw of body.steps){
     if(!isRecord(raw)||!textValue(raw.draft_id,100)||typeof raw.delay_days!=="number"||!Number.isInteger(raw.delay_days)||raw.delay_days<2||raw.delay_days>30) return jsonError("Each step requires a draft_id and delay_days between 2 and 30.",400);
@@ -1246,6 +1305,151 @@ app.post("/api/followups/:id/pause",async(c)=>{
   await c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id).run();
   return c.json({id,status:"paused",future_steps_cancelled:true});
 });
+async function readRequestBodyLimited(request:Request,maxBytes:number):Promise<string|null>{
+  const declared=Number(request.headers.get("content-length")??"0");
+  if(Number.isFinite(declared)&&declared>maxBytes)return null;
+  if(!request.body)return "";
+  const reader=request.body.getReader(),decoder=new TextDecoder();
+  let bytes=0,text="";
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      bytes+=value.byteLength;
+      if(bytes>maxBytes){await reader.cancel().catch(()=>undefined);return null;}
+      text+=decoder.decode(value,{stream:true});
+    }
+    return text+decoder.decode();
+  }catch{
+    await reader.cancel().catch(()=>undefined);return null;
+  }
+}
+app.post("/api/mailflare/webhook",async(c)=>{
+  const secret=c.env.MAILFLARE_WEBHOOK_SECRET;
+  if(!secret)return jsonError("Mailflare webhook secret is not configured.",503);
+  const raw=await readRequestBodyLimited(c.req.raw,32768);
+  if(raw===null)return jsonError("Webhook payload is too large or could not be read.",400);
+  const signature=(c.req.header("X-Email-Platform-Signature")??"").trim().toLowerCase();
+  const deliveryId=(c.req.header("X-Email-Platform-Delivery")??"").trim();
+  const eventHeader=(c.req.header("X-Email-Platform-Event")??"").trim();
+  if(!signature||!deliveryId||deliveryId.length>200)return jsonError("Missing Mailflare signature or delivery identifier.",401);
+  if(!await verifyMailflareSignature(secret,raw,signature))return jsonError("Invalid Mailflare webhook signature.",401);
+  let payload:unknown;try{payload=JSON.parse(raw)}catch{return jsonError("Webhook payload must be valid JSON.",400);}
+  if(!isRecord(payload)||!validEnum(payload.type,["message.inbound","message.outbound","message.failed"])||payload.type!==eventHeader||!isRecord(payload.data))
+    return jsonError("Unsupported Mailflare webhook event.",400);
+  const now=new Date().toISOString();
+  const inserted=await c.env.DB.prepare("INSERT OR IGNORE INTO mailflare_webhook_events (id,delivery_id,event_type,payload_json,received_at,processing_status) VALUES (?,?,?,?,?,'recorded')")
+    .bind(crypto.randomUUID(),deliveryId,payload.type,JSON.stringify(payload.data),now).run();
+  const stored=await c.env.DB.prepare("SELECT event_type,payload_json,processing_status FROM mailflare_webhook_events WHERE delivery_id=?").bind(deliveryId).first<{event_type:string;payload_json:string;processing_status:string}>();
+  if(!stored||stored.event_type!==payload.type)return jsonError("Webhook delivery identifier conflicts with a previously stored event.",409);
+  if(stored.processing_status==="processed")return c.json({status:"duplicate",delivery_id:deliveryId},202);
+  if(inserted.meta.changes){
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-webhook','mailflare.webhook.received','mailflare_webhook_event',?,?,?)")
+      .bind(crypto.randomUUID(),deliveryId,JSON.stringify({event_type:payload.type}),now).run();
+  }
+  let storedData:Record<string,unknown>={};try{storedData=JSON.parse(stored.payload_json) as Record<string,unknown>}catch{}
+  const messageId=textValue(storedData.messageId,200);
+  if(messageId&&(payload.type==="message.outbound"||payload.type==="message.failed")){
+    const nextStatus=payload.type==="message.outbound"?"sent":"failed";
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE email_schedules SET status=?,updated_at=? WHERE provider_message_id=? AND status IN ('queued','ready')").bind(nextStatus,now,messageId),
+      c.env.DB.prepare("UPDATE email_drafts SET status=?,updated_at=? WHERE provider_message_id=? AND status='approved'").bind(nextStatus,now,messageId)
+    ]);
+  }
+  await c.env.DB.prepare("UPDATE mailflare_webhook_events SET processing_status='processed',processed_at=? WHERE delivery_id=?").bind(now,deliveryId).run();
+  return c.json({status:"processed",delivery_id:deliveryId,matched_message:Boolean(messageId),automatic_suppression:false},202);
+});
+app.get("/api/automation/status",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const [settings,runs,queue,markets]=await Promise.all([
+    c.env.DB.prepare("SELECT * FROM automation_settings WHERE id='default'").first(),
+    c.env.DB.prepare("SELECT id,status,started_at,completed_at,metrics_json,error_summary FROM automation_runs ORDER BY started_at DESC LIMIT 20").all(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM email_drafts WHERE source_prospect_id IS NOT NULL AND status='draft'").first<{count:number}>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM market_targets WHERE enabled=1 AND daily_target>0").first<{count:number}>()
+  ]);
+  return c.json({settings,runs:runs.results??[],pending_review_count:queue?.count??0,eligible_market_count:markets?.count??0,sending_enabled:false,notice:"Automation prepares research and drafts only. It never sends or schedules outbound email."});
+});
+app.put("/api/automation/settings",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||typeof body.research_enabled!=="boolean"||typeof body.drafting_enabled!=="boolean"||!Number.isInteger(body.max_discoveries_per_tick)||Number(body.max_discoveries_per_tick)<0||Number(body.max_discoveries_per_tick)>5||!Number.isInteger(body.max_drafts_per_tick)||Number(body.max_drafts_per_tick)<0||Number(body.max_drafts_per_tick)>5||!Number.isInteger(body.review_sla_hours)||Number(body.review_sla_hours)<1||Number(body.review_sla_hours)>168)return jsonError("Invalid automation settings.",400);
+  const now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE automation_settings SET research_enabled=?,drafting_enabled=?,max_discoveries_per_tick=?,max_drafts_per_tick=?,review_sla_hours=?,updated_by=?,updated_at=? WHERE id='default'").bind(body.research_enabled?1:0,body.drafting_enabled?1:0,body.max_discoveries_per_tick,body.max_drafts_per_tick,body.review_sla_hours,identity.email,now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'automation.settings.updated', 'automation_settings', 'default', ?, ?)").bind(crypto.randomUUID(),identity.email,JSON.stringify(body),now)
+  ]);
+  return c.json({status:"updated",sending_enabled:false});
+});
+app.get("/api/review-queue",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const rows=await c.env.DB.prepare("SELECT d.id,d.subject,d.body_text,d.sender_email,d.recipient_email,d.status,d.created_at,d.draft_ready_at,d.review_deadline_at,d.source_prospect_id,p.company_name,p.website,p.city,p.country,p.source_url FROM email_drafts d LEFT JOIN prospecting_results p ON p.id=d.source_prospect_id WHERE d.source_prospect_id IS NOT NULL AND d.status='draft' ORDER BY d.review_deadline_at ASC LIMIT 100").all();
+  const now=Date.now();
+  return c.json({drafts:(rows.results??[]).map((row:any)=>({...row,review_state:row.review_deadline_at&&Date.parse(String(row.review_deadline_at))<now?"overdue":"pending",requires_human_recipient_verification:true})),count:(rows.results??[]).length,automatic_sending:false});
+});
+app.get("/api/suppressions",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const [emails,domains]=await Promise.all([c.env.DB.prepare("SELECT id,email,reason,source,created_by,created_at FROM suppression_list ORDER BY created_at DESC LIMIT 500").all(),c.env.DB.prepare("SELECT id,domain,reason,source,created_by,created_at FROM suppression_domains ORDER BY created_at DESC LIMIT 500").all()]);
+  return c.json({emails:emails.results??[],domains:domains.results??[]});
+});
+app.post("/api/suppressions",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!validEnum(body.type,["email","domain"])||!textValue(body.reason,300))return jsonError("Provide type, value and reason.",400);
+  const now=new Date().toISOString(),id=crypto.randomUUID(),reason=textValue(body.reason,300)!;
+  try{
+    if(body.type==="email"){const email=safeEmail(body.value);if(!email)return jsonError("A valid email address is required.",400);await c.env.DB.prepare("INSERT INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'manual',?,?)").bind(id,email,reason,identity.email,now).run();}
+    else{const raw=typeof body.value==="string"?body.value.trim().toLowerCase():"";const domain=raw.replace("https://","").replace("http://","").replace(/^www\./,"").split(/[/?#]/)[0];if(!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain))return jsonError("A valid domain name is required.",400);await c.env.DB.prepare("INSERT INTO suppression_domains (id,domain,reason,source,created_by,created_at) VALUES (?,?,?,'manual',?,?)").bind(id,domain,reason,identity.email,now).run();}
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'suppression.created', ?, ?, ?, ?)").bind(crypto.randomUUID(),identity.email,body.type==="email"?"suppression_email":"suppression_domain",id,JSON.stringify({type:body.type,reason}),now).run();
+    return c.json({id,status:"suppressed"},201);
+  }catch{return jsonError("Suppression already exists or could not be stored.",409);}
+});
+app.get("/api/sending-controls",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const row=await c.env.DB.prepare("SELECT global_paused,updated_by,updated_at FROM sending_controls WHERE id='default'").first();
+  return c.json({control:row,effective_sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"&&(row as any)?.global_paused===0,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+app.put("/api/sending-controls",async(c)=>{
+  const identity=c.get("identity");if(identity.role!=="owner")return jsonError("Only the owner can change the global sending pause.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);if(!isRecord(body)||typeof body.global_paused!=="boolean")return jsonError("Provide global_paused as a boolean.",400);
+  const now=new Date().toISOString();
+  await c.env.DB.batch([c.env.DB.prepare("UPDATE sending_controls SET global_paused=?,updated_by=?,updated_at=? WHERE id='default'").bind(body.global_paused?1:0,identity.email,now),c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'sending.pause.updated', 'sending_controls', 'default', ?, ?)").bind(crypto.randomUUID(),identity.email,JSON.stringify({global_paused:body.global_paused,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"}),now)]);
+  return c.json({status:"updated",global_paused:body.global_paused,effective_sending_enabled:false,notice:"The environment send flag remains disabled; this setting cannot enable outbound sending."});
+});
+app.get("/api/mailflare/webhook-events",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const rows=await c.env.DB.prepare("SELECT delivery_id,event_type,payload_json,received_at,processing_status FROM mailflare_webhook_events ORDER BY received_at DESC LIMIT 100").all();
+  return c.json({events:rows.results??[]});
+});
+app.get("/api/mailbox-policies",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  let mailboxes:MailflareMailbox[]=[];try{if(c.env.MAILFLARE_MAILBOXES_JSON)mailboxes=parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);else if(c.env.MAILFLARE_MAILBOX_ID)mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];}catch{return jsonError("Mailbox allowlist is invalid.",503);}
+  const rows=await c.env.DB.prepare("SELECT mailbox_id,country_code,timezone,daily_limit,sending_enabled,updated_by,updated_at FROM mailbox_policies").all();
+  const byId=new Map((rows.results??[]).map((row:any)=>[row.mailbox_id,row]));
+  return c.json({policies:mailboxes.map(m=>byId.get(m.id)??{mailbox_id:m.id,country_code:mailboxCountryCode(m),timezone:null,daily_limit:0,sending_enabled:0,unconfigured:true}),environment_sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+app.put("/api/mailbox-policies",async(c)=>{
+  const identity=c.get("identity");if(identity.role!=="owner")return jsonError("Only the owner can update mailbox policies.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);if(!isRecord(body)||!textValue(body.mailbox_id,200)||!Number.isInteger(body.daily_limit)||Number(body.daily_limit)<0||Number(body.daily_limit)>1000||typeof body.sending_enabled!=="boolean")return jsonError("Provide mailbox_id, daily_limit from 0 to 1000 and sending_enabled.",400);
+  let mailboxes:MailflareMailbox[]=[];try{if(c.env.MAILFLARE_MAILBOXES_JSON)mailboxes=parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);else if(c.env.MAILFLARE_MAILBOX_ID)mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];}catch{return jsonError("Mailbox allowlist is invalid.",503);}
+  const mailbox=mailboxes.find(m=>m.id===body.mailbox_id);if(!mailbox)return jsonError("Mailbox is not in the configured allowlist.",400);
+  const timezone=textValue(body.timezone,80);if(timezone){try{new Intl.DateTimeFormat("en-US",{timeZone:timezone});}catch{return jsonError("Provide a valid IANA timezone.",400);}}
+  const country=textValue(body.country_code,2)?.toUpperCase()??mailboxCountryCode(mailbox);if(country&&!/^[A-Z]{2}$/.test(country))return jsonError("country_code must be ISO alpha-2.",400);
+  const now=new Date().toISOString();
+  await c.env.DB.batch([c.env.DB.prepare("INSERT INTO mailbox_policies (mailbox_id,country_code,timezone,daily_limit,sending_enabled,updated_by,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(mailbox_id) DO UPDATE SET country_code=excluded.country_code,timezone=excluded.timezone,daily_limit=excluded.daily_limit,sending_enabled=excluded.sending_enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at").bind(mailbox.id,country,timezone,body.daily_limit,body.sending_enabled?1:0,identity.email,now),c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,'mailbox.policy.updated','mailbox',?,?,?)").bind(crypto.randomUUID(),identity.email,mailbox.id,JSON.stringify({daily_limit:body.daily_limit,sending_enabled:body.sending_enabled,timezone,country_code:country}),now)]);
+  return c.json({status:"updated",mailbox_id:mailbox.id,effective_sending_enabled:false,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+app.get("/api/domain-auth",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const raw=(c.req.query("domain")??"").trim().toLowerCase(),selector=(c.req.query("selector")??"").trim();
+  if(!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(raw))return jsonError("Provide a valid domain name.",400);
+  if(selector&&!/^[a-z0-9_-]{1,63}$/i.test(selector))return jsonError("DKIM selector contains unsupported characters.",400);
+  const lookup=async(name:string)=>{const url=new URL("https://cloudflare-dns.com/dns-query");url.searchParams.set("name",name);url.searchParams.set("type","TXT");const response=await fetch(url,{headers:{Accept:"application/dns-json"},signal:AbortSignal.timeout(8000)});if(!response.ok)throw new Error("DNS lookup failed");const payload=await response.json() as {Answer?:Array<{data?:string}>};return (payload.Answer??[]).map(a=>String(a.data??"").replace(/^"|"$/g,""));};
+  try{const [root,dmarc,dkim]=await Promise.all([lookup(raw),lookup("_dmarc."+raw),selector?lookup(selector+"._domainkey."+raw):Promise.resolve([])]);return c.json({domain:raw,spf:{status:root.some(x=>x.toLowerCase().includes("v=spf1"))?"record_found":"not_found",records:root.filter(x=>x.toLowerCase().includes("v=spf1"))},dmarc:{status:dmarc.some(x=>x.toLowerCase().includes("v=dmarc1"))?"record_found":"not_found",records:dmarc.filter(x=>x.toLowerCase().includes("v=dmarc1"))},dkim:selector?{selector,status:dkim.length?"record_found":"not_found",records:dkim}:{status:"selector_required"},evidence_only:true,notice:"DNS record presence is not proof of correct SPF/DKIM/DMARC alignment, provider configuration or inbox deliverability."});}catch{return jsonError("DNS TXT lookup failed. Retry later.",503);}
+});
 app.notFound((c) => c.req.path.startsWith("/api/") ? jsonError("API route not found.", 404) : c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
   console.error("Revenue OS API error", error.message);
@@ -1255,7 +1459,8 @@ app.onError((error, c) => {
 export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN||(!env.MAILFLARE_MAILBOXES_JSON&&!env.MAILFLARE_MAILBOX_ID)) return;
-    ctx.waitUntil(syncMailflareInbound(env).catch(error=>console.error("Scheduled Mailflare inbound sync failed",error instanceof Error?error.message:"unknown")));
+    const jobs: Promise<unknown>[] = [runRevenueAutomation(env).catch(error => console.error("Scheduled revenue automation failed", error instanceof Error ? error.message : "unknown"))];
+    if(env.MAILFLARE_BASE_URL&&env.MAILFLARE_API_TOKEN&&(env.MAILFLARE_MAILBOXES_JSON||env.MAILFLARE_MAILBOX_ID)) jobs.push(syncMailflareInbound(env).catch(error => console.error("Scheduled Mailflare inbound sync failed", error instanceof Error ? error.message : "unknown")));
+    ctx.waitUntil(Promise.allSettled(jobs));
   }
 };
