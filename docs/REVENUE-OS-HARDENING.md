@@ -28,7 +28,7 @@ This document describes the Phase A-D hardening branch. It is not a production d
 - Audit log UPDATE and DELETE operations are blocked by database triggers.
 - Mailflare webhook events can be accepted only with a configured `MAILFLARE_WEBHOOK_SECRET` and valid HMAC signature. Delivery IDs are idempotent. The receiver stores the supported Mailflare event types for traceability.
 - **Provider limitation:** the current Mailflare webhook contract exposes `message.inbound`, `message.outbound`, and `message.failed`; it does not expose distinct bounce or complaint events. A failed send is not automatically treated as a bounce or a complaint. Those signals cannot be safely automated until the provider emits a documented event/payload or another verified event source is connected.
-- The webhook receiver is inactive until the owner configures the matching secret in the Revenue OS Worker and creates the webhook in Mailflare. No Mailflare Worker code or configuration is changed by this branch.
+- Signed `message.outbound` and `message.failed` events update matching Revenue OS schedule/draft status; duplicate deliveries are safe to retry. The webhook receiver is inactive until the owner configures the matching secret in the Revenue OS Worker and creates the webhook in Mailflare. No Mailflare Worker code or configuration is changed by this branch.
 
 ## Phase D — controls and diagnostics
 
