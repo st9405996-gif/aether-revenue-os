@@ -76,3 +76,7 @@ CREATE TABLE IF NOT EXISTS automation_locks (
   lease_until TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+ALTER TABLE email_schedules ADD COLUMN mailbox_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_email_schedules_mailbox_created
+  ON email_schedules(mailbox_id, created_at DESC);
