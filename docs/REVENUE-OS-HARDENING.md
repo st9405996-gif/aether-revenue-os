@@ -9,7 +9,7 @@ This document describes the Phase A-D hardening branch. It is not a production d
 - Discovery uses only cities explicitly listed in an enabled market target. A market with no configured city list is skipped; the pipeline does not guess cities or silently run a country-wide scan.
 - The existing OpenStreetMap Nominatim/Overpass sources are reused. Coverage remains incomplete and depends on public map data.
 - Website research reads the prospect homepage only. It uses HTTPS, rejects IP-literal/private-looking and local hostnames, checks A/AAAA DNS answers for public addresses, and does not follow redirects. DNS checks reduce SSRF risk but cannot fully eliminate DNS rebinding between verification and the subsequent fetch.
-- A five-minute run key and an expiring database lock prevent duplicate and overlapping Cron runs.
+- Research and drafting are opt-in and default OFF until an owner enables them in the dashboard. A five-minute run key and an expiring database lock prevent duplicate and overlapping Cron runs.
 - Failed/insufficient research gets a one-hour retry delay and stops after three attempts; missed review deadlines are marked terminal so the same prospect is not retried every five minutes.
 
 ## Phase B — draft preparation and human review
