@@ -69,3 +69,10 @@ CREATE TABLE IF NOT EXISTS mailbox_policies (
   updated_by TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS automation_locks (
+  id TEXT PRIMARY KEY CHECK (id = 'default'),
+  owner_id TEXT NOT NULL,
+  lease_until TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
