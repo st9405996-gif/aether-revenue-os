@@ -58,7 +58,8 @@ test("country-specific offices can share a domain without duplicating the same o
 test("webhook receiver requires a valid HMAC and deduplicates deliveries", () => {
   assert.match(migration, /mailflare_webhook_events/);
   assert.match(api, /MAILFLARE_WEBHOOK_SECRET/);
-  assert.match(api, /crypto\.subtle\.sign/);
+  assert.match(api, /verifyMailflareSignature/);
+  assert.match(webhookSecurity, /crypto\.subtle\.sign/);
   assert.match(api, /INSERT OR IGNORE INTO mailflare_webhook_events/);
   assert.match(api, /UPDATE email_schedules SET status/);
   assert.match(api, /UPDATE email_drafts SET status/);
