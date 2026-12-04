@@ -11,7 +11,7 @@
 
 ## Model
 
-The initial model is `@cf/meta/llama-3.1-8b-instruct`. Model availability and account usage limits must be confirmed in the Cloudflare account. Workers AI usage is not assumed to be unlimited or free.
+The current model is `@cf/google/gemma-4-26b-a4b-it`, centralized as `WORKERS_AI_MODEL` and shared by the manual draft endpoint and automated research workflows. The previous Llama 3.1 8B model was deprecated by Cloudflare and returned error `5028`. Confirm the replacement model is callable in the account after deployment; model availability and account usage limits must be confirmed in the Cloudflare account. Workers AI usage is not assumed to be unlimited or free.
 
 ## API
 
