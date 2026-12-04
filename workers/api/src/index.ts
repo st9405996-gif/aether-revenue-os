@@ -182,6 +182,16 @@ async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;receive
         .bind(crypto.randomUUID(),"inbound:"+message.id,message.id,inReplyTo,sender,recipient,textValue(message.subject,500),textValue(message.textBody??message.snippet,20000),receivedAt,matchedDraftId,new Date().toISOString()).run();
       if(!inserted.meta.changes) continue;
       received++;
+      const inboundText=(String(message.subject??"")+" "+String(message.textBody??message.snippet??"")).slice(0,20000);
+      const unsubscribeSignal=/(unsubscribe|remove me|stop emailing|do not contact|don.t contact|opt.?out)/i.test(inboundText);
+      if(unsubscribeSignal){
+        await env.DB.batch([
+          env.DB.prepare("INSERT OR IGNORE INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'inbound_reply','mailflare-poller',?)").bind(crypto.randomUUID(),sender,"Unsubscribe or do-not-contact request received by email.",receivedAt),
+          env.DB.prepare("UPDATE followup_sequences SET status='suppressed',updated_at=? WHERE lower(recipient_email)=lower(?) AND status='active'").bind(receivedAt,sender),
+          env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id IN (SELECT id FROM followup_sequences WHERE lower(recipient_email)=lower(?) AND status='suppressed') AND status IN ('approved','scheduled')").bind(receivedAt,sender),
+          env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-poller','suppression.unsubscribe.received','email',?,?,?)").bind(crypto.randomUUID(),sender,JSON.stringify({source:"inbound_reply",mailbox_id:mailbox.id}),receivedAt)
+        ]);
+      }
       if(!matchedDraftId) continue;
       matched++;
       const sequence=await env.DB.prepare("SELECT id FROM followup_sequences WHERE original_draft_id=? AND status='active' LIMIT 1").bind(matchedDraftId).first<{id:string}>();
@@ -1106,12 +1116,14 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   if(!draft.recipient_email||!draft.sender_email) return jsonError("Draft needs both a verified recipient and sender address.",400);
   const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE LIMIT 1").bind(draft.recipient_email).first();
   const recipientDomain=draft.recipient_email.split("@").pop()?.toLowerCase()??"";
-  const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE domain=? COLLATE NOCASE LIMIT 1").bind(recipientDomain).first():null;
+  const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
   if(suppressed||suppressedDomain)return jsonError("Recipient or recipient domain is suppressed.",403);
+  const timezone=textValue(body.timezone,80)??"UTC";
+  try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return jsonError("Provide a valid IANA timezone for the schedule.",400); }
   const now=new Date().toISOString(),scheduleId=crypto.randomUUID();
   try {
     await c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'queued',?,?,?)")
-      .bind(scheduleId,id,scheduledAt.toISOString(),textValue(body.timezone,80)??"UTC",identity.email,now,now).run();
+       .bind(scheduleId,id,scheduledAt.toISOString(),timezone,identity.email,now,now).run();
   } catch { return jsonError("This draft already has a schedule or could not be queued.",409); }
   try {
     const response=await fetch(new URL("/api/v1/send",base),{
