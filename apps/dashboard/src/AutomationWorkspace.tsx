@@ -11,6 +11,7 @@ type WebhookEvent = {delivery_id:string;event_type:string;payload_json:string;re
 export function AutomationWorkspace({role}:{role:Role}){
   const [settings,setSettings]=useState<Settings>({research_enabled:1,drafting_enabled:1,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
   const [runs,setRuns]=useState<Run[]>([]);
+  const [eligibleMarkets,setEligibleMarkets]=useState(0);
   const [drafts,setDrafts]=useState<Draft[]>([]);
   const [draftEdits,setDraftEdits]=useState<Record<string,{recipient_email:string;sender_email:string;subject:string;body_text:string}>>({});
   const [emails,setEmails]=useState<Suppression[]>([]);
@@ -45,7 +46,7 @@ export function AutomationWorkspace({role}:{role:Role}){
       const [ad,rd,sd,cd,pd,wd]=await Promise.all([a.json(),r.json(),s.json(),c.json(),p.json(),w.json()]) as any[];
       for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd],[p,pd],[w,wd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
       if(ad.settings)setSettings(ad.settings);
-      setRuns(ad.runs??[]);setDrafts(rd.drafts??[]);setEmails(sd.emails??[]);setDomains(sd.domains??[]);
+      setRuns(ad.runs??[]);setEligibleMarkets(ad.eligible_market_count??0);setDrafts(rd.drafts??[]);setEmails(sd.emails??[]);setDomains(sd.domains??[]);
       setPaused(cd.control?.global_paused!==0);setEnvSending(Boolean(cd.environment_send_flag));setPolicies(pd.policies??[]);setWebhookEvents(wd.events??[]);if(!policyForm&&pd.policies?.length)setPolicyForm(pd.policies[0]);
     }catch(e){setError(e instanceof Error?e.message:"Could not load automation controls.");}
     finally{setBusy(false);}
@@ -101,7 +102,7 @@ export function AutomationWorkspace({role}:{role:Role}){
     <div className="section-head"><div><div className="eyebrow">PHASE A–D OPERATIONS</div><h2>Automation & Safety</h2></div><button className="secondary-button" onClick={()=>void load()} disabled={busy}>Refresh</button></div>
     {error&&<p className="error-message" role="alert">{error}</p>}{notice&&<p className="success-message" role="status">{notice}</p>}
     <section className="panel">
-      <div className="section-head"><div><h3>Research & draft pipeline</h3><p className="muted-note">Runs on the existing five-minute Cron. Discovery only uses cities explicitly configured in Markets & Locations.</p></div><span className="tag">Draft-only</span></div>
+      <div className="section-head"><div><h3>Research & draft pipeline</h3><p className="muted-note">Runs on the existing five-minute Cron. Eligible market targets: {eligibleMarkets}. Discovery only uses cities explicitly configured in Markets & Locations; a positive daily target and at least one city are required.</p></div><span className="tag">Draft-only</span></div>
       <div className="workspace-form">
         <label className="field"><span><input type="checkbox" checked={Boolean(settings.research_enabled)} onChange={e=>setSettings(v=>({...v,research_enabled:e.target.checked?1:0}))}/> Enable market discovery</span></label>
         <label className="field"><span><input type="checkbox" checked={Boolean(settings.drafting_enabled)} onChange={e=>setSettings(v=>({...v,drafting_enabled:e.target.checked?1:0}))}/> Enable research and draft preparation</span></label>
