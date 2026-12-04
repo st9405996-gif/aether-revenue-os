@@ -1,0 +1,52 @@
+-- Revenue orchestration metadata. Existing CRM/prospecting/email tables are reused.
+ALTER TABLE email_drafts ADD COLUMN source_prospect_id TEXT;
+ALTER TABLE email_drafts ADD COLUMN draft_ready_at TEXT;
+ALTER TABLE email_drafts ADD COLUMN review_deadline_at TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_email_drafts_source_prospect
+  ON email_drafts(source_prospect_id) WHERE source_prospect_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_email_drafts_review_queue
+  ON email_drafts(status, review_deadline_at);
+
+CREATE TABLE IF NOT EXISTS automation_settings (
+  id TEXT PRIMARY KEY CHECK (id = 'default'),
+  research_enabled INTEGER NOT NULL DEFAULT 1 CHECK (research_enabled IN (0,1)),
+  drafting_enabled INTEGER NOT NULL DEFAULT 1 CHECK (drafting_enabled IN (0,1)),
+  max_discoveries_per_tick INTEGER NOT NULL DEFAULT 1 CHECK (max_discoveries_per_tick BETWEEN 0 AND 5),
+  max_drafts_per_tick INTEGER NOT NULL DEFAULT 1 CHECK (max_drafts_per_tick BETWEEN 0 AND 5),
+  review_sla_hours INTEGER NOT NULL DEFAULT 24 CHECK (review_sla_hours BETWEEN 1 AND 168),
+  updated_by TEXT NOT NULL DEFAULT 'migration',
+  updated_at TEXT NOT NULL
+);
+INSERT OR IGNORE INTO automation_settings
+  (id,research_enabled,drafting_enabled,max_discoveries_per_tick,max_drafts_per_tick,review_sla_hours,updated_by,updated_at)
+VALUES ('default',1,1,1,1,24,'migration',datetime('now'));
+
+CREATE TABLE IF NOT EXISTS automation_runs (
+  id TEXT PRIMARY KEY,
+  run_key TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL CHECK (status IN ('running','completed','partial','failed','skipped')),
+  started_at TEXT NOT NULL,
+  completed_at TEXT,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  error_summary TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_automation_runs_started
+  ON automation_runs(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS suppression_domains (
+  id TEXT PRIMARY KEY,
+  domain TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  reason TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sending_controls (
+  id TEXT PRIMARY KEY CHECK (id = 'default'),
+  global_paused INTEGER NOT NULL DEFAULT 1 CHECK (global_paused IN (0,1)),
+  updated_by TEXT NOT NULL DEFAULT 'migration',
+  updated_at TEXT NOT NULL
+);
+INSERT OR IGNORE INTO sending_controls(id,global_paused,updated_by,updated_at)
+VALUES ('default',1,'migration',datetime('now'));
