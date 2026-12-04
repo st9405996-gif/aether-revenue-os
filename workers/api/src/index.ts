@@ -1364,6 +1364,11 @@ app.put("/api/sending-controls",async(c)=>{
   await c.env.DB.batch([c.env.DB.prepare("UPDATE sending_controls SET global_paused=?,updated_by=?,updated_at=? WHERE id='default'").bind(body.global_paused?1:0,identity.email,now),c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'sending.pause.updated', 'sending_controls', 'default', ?, ?)").bind(crypto.randomUUID(),identity.email,JSON.stringify({global_paused:body.global_paused,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"}),now)]);
   return c.json({status:"updated",global_paused:body.global_paused,effective_sending_enabled:false,notice:"The environment send flag remains disabled; this setting cannot enable outbound sending."});
 });
+app.get("/api/mailflare/webhook-events",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const rows=await c.env.DB.prepare("SELECT delivery_id,event_type,payload_json,received_at,processing_status FROM mailflare_webhook_events ORDER BY received_at DESC LIMIT 100").all();
+  return c.json({events:rows.results??[]});
+});
 app.get("/api/mailbox-policies",async(c)=>{
   const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
   let mailboxes:MailflareMailbox[]=[];try{if(c.env.MAILFLARE_MAILBOXES_JSON)mailboxes=parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);else if(c.env.MAILFLARE_MAILBOX_ID)mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];}catch{return jsonError("Mailbox allowlist is invalid.",503);}
