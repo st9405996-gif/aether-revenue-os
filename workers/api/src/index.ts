@@ -1305,13 +1305,29 @@ app.post("/api/followups/:id/pause",async(c)=>{
   await c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id).run();
   return c.json({id,status:"paused",future_steps_cancelled:true});
 });
+async function readRequestBodyLimited(request:Request,maxBytes:number):Promise<string|null>{
+  const declared=Number(request.headers.get("content-length")??"0");
+  if(Number.isFinite(declared)&&declared>maxBytes)return null;
+  if(!request.body)return "";
+  const reader=request.body.getReader(),decoder=new TextDecoder();
+  let bytes=0,text="";
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      bytes+=value.byteLength;
+      if(bytes>maxBytes){await reader.cancel().catch(()=>undefined);return null;}
+      text+=decoder.decode(value,{stream:true});
+    }
+    return text+decoder.decode();
+  }catch{
+    await reader.cancel().catch(()=>undefined);return null;
+  }
+}
 app.post("/api/mailflare/webhook",async(c)=>{
   const secret=c.env.MAILFLARE_WEBHOOK_SECRET;
   if(!secret)return jsonError("Mailflare webhook secret is not configured.",503);
-  const declaredLength=Number(c.req.header("content-length")??"0");
-  if(declaredLength>32768)return jsonError("Webhook payload is too large.",400);
-  const raw=await c.req.text();
-  if(raw.length>32768)return jsonError("Webhook payload is too large.",400);
+  const raw=await readRequestBodyLimited(c.req.raw,32768);
+  if(raw===null)return jsonError("Webhook payload is too large or could not be read.",400);
   const signature=(c.req.header("X-Email-Platform-Signature")??"").trim().toLowerCase();
   const deliveryId=(c.req.header("X-Email-Platform-Delivery")??"").trim();
   const eventHeader=(c.req.header("X-Email-Platform-Event")??"").trim();
