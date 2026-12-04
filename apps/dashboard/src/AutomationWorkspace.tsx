@@ -7,6 +7,7 @@ type Run = {id:string;status:string;started_at:string;completed_at:string|null;m
 type Settings = {research_enabled:number;drafting_enabled:number;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number};
 type Suppression = {id:string;email?:string;domain?:string;reason:string;created_at:string};
 type MailboxPolicy = {mailbox_id:string;country_code:string|null;timezone:string|null;daily_limit:number;sending_enabled:number;unconfigured?:boolean};
+type WebhookEvent = {delivery_id:string;event_type:string;payload_json:string;received_at:string;processing_status:string};
 export function AutomationWorkspace({role}:{role:Role}){
   const [settings,setSettings]=useState<Settings>({research_enabled:1,drafting_enabled:1,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
   const [runs,setRuns]=useState<Run[]>([]);
@@ -19,6 +20,7 @@ export function AutomationWorkspace({role}:{role:Role}){
   const [domain,setDomain]=useState("aethertrade.cloud");
   const [selector,setSelector]=useState("");
   const [dnsResult,setDnsResult]=useState<Record<string,unknown>|null>(null);
+  const [webhookEvents,setWebhookEvents]=useState<WebhookEvent[]>([]);
   const [envSending,setEnvSending]=useState(false);
   const [type,setType]=useState<"email"|"domain">("email");
   const [value,setValue]=useState("");
@@ -31,18 +33,18 @@ export function AutomationWorkspace({role}:{role:Role}){
     if(!allowed)return;
     setBusy(true);setError("");
     try{
-      const [a,r,s,c,p]=await Promise.all([
+      const [a,r,s,c,p,w]=await Promise.all([
         fetch("/api/automation/status",{credentials:"same-origin"}),
         fetch("/api/review-queue",{credentials:"same-origin"}),
         fetch("/api/suppressions",{credentials:"same-origin"}),
         fetch("/api/sending-controls",{credentials:"same-origin"}),
         fetch("/api/mailbox-policies",{credentials:"same-origin"})
       ]);
-      const [ad,rd,sd,cd,pd]=await Promise.all([a.json(),r.json(),s.json(),c.json(),p.json()]) as any[];
-      for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd],[p,pd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
+      const [ad,rd,sd,cd,pd,wd]=await Promise.all([a.json(),r.json(),s.json(),c.json(),p.json(),w.json()]) as any[];
+      for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd],[p,pd],[w,wd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
       if(ad.settings)setSettings(ad.settings);
       setRuns(ad.runs??[]);setDrafts(rd.drafts??[]);setEmails(sd.emails??[]);setDomains(sd.domains??[]);
-      setPaused(cd.control?.global_paused!==0);setEnvSending(Boolean(cd.environment_send_flag));setPolicies(pd.policies??[]);if(!policyForm&&pd.policies?.length)setPolicyForm(pd.policies[0]);
+      setPaused(cd.control?.global_paused!==0);setEnvSending(Boolean(cd.environment_send_flag));setPolicies(pd.policies??[]);setWebhookEvents(wd.events??[]);if(!policyForm&&pd.policies?.length)setPolicyForm(pd.policies[0]);
     }catch(e){setError(e instanceof Error?e.message:"Could not load automation controls.");}
     finally{setBusy(false);}
   }
@@ -138,6 +140,10 @@ export function AutomationWorkspace({role}:{role:Role}){
       <h3>Mailflare event intake</h3>
       <p className="muted-note">Signed receiver endpoint: <code>/api/mailflare/webhook</code>. It remains inactive until the same webhook signing secret is configured as the Revenue OS Worker secret <code>MAILFLARE_WEBHOOK_SECRET</code> and the endpoint is added in Mailflare.</p>
       <p className="muted-note">Current Mailflare event contract: inbound, outbound and failed. It does not provide distinct bounce or complaint events, so those cannot be automatically classified or suppressed yet. A failed send is not assumed to be a bounce.</p>
+    </section>
+    <section className="panel">
+      <h3>Recent Mailflare webhook events</h3>
+      {webhookEvents.length===0?<p className="empty-state">No signed Mailflare webhook events received. The receiver requires the Worker secret and a matching Mailflare webhook configuration.</p>:<div className="workspace-list">{webhookEvents.map(e=><article className="panel workspace-row" key={e.delivery_id}><b>{e.event_type}</b><small>{e.received_at} · {e.processing_status}</small><p>{e.payload_json}</p></article>)}</div>}
     </section>
     <section className="panel">
       <h3>Suppression list</h3>
