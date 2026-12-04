@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+
+type Role = "owner" | "admin" | "operator" | "viewer";
+type Draft = {id:string;subject:string;body_text:string;sender_email:string|null;company_name:string|null;website:string|null;city:string|null;country:string|null;review_state:string;review_deadline_at:string|null};
+type Run = {id:string;status:string;started_at:string;completed_at:string|null;metrics_json:string;error_summary:string|null};
+type Settings = {research_enabled:number;drafting_enabled:number;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number};
+type Suppression = {id:string;email?:string;domain?:string;reason:string;created_at:string};
+export function AutomationWorkspace({role}:{role:Role}){
+  const [settings,setSettings]=useState<Settings>({research_enabled:1,drafting_enabled:1,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
+  const [runs,setRuns]=useState<Run[]>([]);
+  const [drafts,setDrafts]=useState<Draft[]>([]);
+  const [emails,setEmails]=useState<Suppression[]>([]);
+  const [domains,setDomains]=useState<Suppression[]>([]);
+  const [paused,setPaused]=useState(true);
+  const [envSending,setEnvSending]=useState(false);
+  const [type,setType]=useState<"email"|"domain">("email");
+  const [value,setValue]=useState("");
+  const [reason,setReason]=useState("Unsubscribe / do not contact");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const allowed=role==="owner"||role==="admin";
+  async function load(){
+    if(!allowed)return;
+    setBusy(true);setError("");
+    try{
+      const [a,r,s,c]=await Promise.all([
+        fetch("/api/automation/status",{credentials:"same-origin"}),
+        fetch("/api/review-queue",{credentials:"same-origin"}),
+        fetch("/api/suppressions",{credentials:"same-origin"}),
+        fetch("/api/sending-controls",{credentials:"same-origin"})
+      ]);
+      const [ad,rd,sd,cd]=await Promise.all([a.json(),r.json(),s.json(),c.json()]) as any[];
+      for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
+      if(ad.settings)setSettings(ad.settings);
+      setRuns(ad.runs??[]);setDrafts(rd.drafts??[]);setEmails(sd.emails??[]);setDomains(sd.domains??[]);
+      setPaused(cd.control?.global_paused!==0);setEnvSending(Boolean(cd.environment_send_flag));
+    }catch(e){setError(e instanceof Error?e.message:"Could not load automation controls.");}
+    finally{setBusy(false);}
+  }
+  useEffect(()=>{void load();},[role]);
+  async function saveSettings(){
+    setBusy(true);setError("");setNotice("");
+    try{
+      const response=await fetch("/api/automation/settings",{method:"PUT",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(settings)});
+      const data=await response.json() as {error?:string};if(!response.ok)throw new Error(data.error||"Could not save settings.");
+      setNotice("Automation settings saved. Changes are audited.");await load();
+    }catch(e){setError(e instanceof Error?e.message:"Could not save settings.");}
+    finally{setBusy(false);}
+  }
+  async function addSuppression(e:React.FormEvent){
+    e.preventDefault();setBusy(true);setError("");setNotice("");
+    try{
+      const response=await fetch("/api/suppressions",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({type,value,reason})});
+      const data=await response.json() as {error?:string};if(!response.ok)throw new Error(data.error||"Could not add suppression.");
+      setValue("");setNotice("Suppression added and audited.");await load();
+    }catch(e){setError(e instanceof Error?e.message:"Could not add suppression.");}
+    finally{setBusy(false);}
+  }
+  async function setPause(next:boolean){
+    setBusy(true);setError("");setNotice("");
+    try{
+      const response=await fetch("/api/sending-controls",{method:"PUT",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({global_paused:next})});
+      const data=await response.json() as {error?:string};if(!response.ok)throw new Error(data.error||"Could not update global pause.");
+      setPaused(next);setNotice(next?"Global sending pause is active.":"Database pause removed, but environment sending remains disabled.");await load();
+    }catch(e){setError(e instanceof Error?e.message:"Could not update global pause.");}
+    finally{setBusy(false);}
+  }
+  if(!allowed)return <section className="panel"><h2>Automation & Safety</h2><p className="muted-note">Owner or admin access is required to view automation controls and suppression records.</p></section>;
+  return <section className="workspace-panel">
+    <div className="section-head"><div><div className="eyebrow">PHASE A–D OPERATIONS</div><h2>Automation & Safety</h2></div><button className="secondary-button" onClick={()=>void load()} disabled={busy}>Refresh</button></div>
+    {error&&<p className="error-message" role="alert">{error}</p>}{notice&&<p className="success-message" role="status">{notice}</p>}
+    <section className="panel">
+      <div className="section-head"><div><h3>Research & draft pipeline</h3><p className="muted-note">Runs on the existing five-minute Cron. Discovery only uses cities explicitly configured in Markets & Locations.</p></div><span className="tag">Draft-only</span></div>
+      <div className="workspace-form">
+        <label className="field"><span><input type="checkbox" checked={Boolean(settings.research_enabled)} onChange={e=>setSettings(v=>({...v,research_enabled:e.target.checked?1:0}))}/> Enable market discovery</span></label>
+        <label className="field"><span><input type="checkbox" checked={Boolean(settings.drafting_enabled)} onChange={e=>setSettings(v=>({...v,drafting_enabled:e.target.checked?1:0}))}/> Enable research and draft preparation</span></label>
+        <label className="field">Max discoveries per 5-minute tick<input type="number" min="0" max="5" value={settings.max_discoveries_per_tick} onChange={e=>setSettings(v=>({...v,max_discoveries_per_tick:Number(e.target.value)}))}/></label>
+        <label className="field">Max drafts per 5-minute tick<input type="number" min="0" max="5" value={settings.max_drafts_per_tick} onChange={e=>setSettings(v=>({...v,max_drafts_per_tick:Number(e.target.value)}))}/></label>
+        <label className="field">Review SLA (hours)<input type="number" min="1" max="168" value={settings.review_sla_hours} onChange={e=>setSettings(v=>({...v,review_sla_hours:Number(e.target.value)}))}/></label>
+      </div>
+      <div className="form-actions"><button className="primary-button" onClick={()=>void saveSettings()} disabled={busy}>Save automation settings</button></div>
+      <p className="muted-note">No recipient email is inferred. Generated drafts remain unaddressed until a human verifies the correct contact. The pipeline never sends or schedules email.</p>
+    </section>
+    <section className="panel">
+      <div className="section-head"><div><h3>Pending review queue</h3><p className="muted-note">{drafts.length} draft(s) awaiting human review</p></div></div>
+      {drafts.length===0?<p className="empty-state">No automated drafts in the review queue yet.</p>:<div className="workspace-list">{drafts.map(d=><article className="panel workspace-row" key={d.id}>
+        <div className="workspace-value"><small>Company</small><b>{d.company_name||"Unknown company"} · {d.city||""} {d.country||""}</b></div>
+        <div className="workspace-value"><small>Review deadline</small><b>{d.review_deadline_at?new Date(d.review_deadline_at).toLocaleString():"Not set"} · {d.review_state}</b></div>
+        <p><b>{d.subject}</b></p><p className="workspace-copy">{d.body_text}</p>
+        {d.website&&<p><a href={d.website} target="_blank" rel="noreferrer">Company website / evidence source</a></p>}
+        <small>Draft only · recipient address requires human verification</small>
+      </article>)}</div>}
+    </section>
+    <section className="panel">
+      <h3>Recent automation runs</h3>
+      {runs.length===0?<p className="empty-state">No scheduled runs recorded yet.</p>:<div className="workspace-list">{runs.map(r=><article className="panel workspace-row" key={r.id}><b>{r.status}</b><small>{new Date(r.started_at).toLocaleString()}</small><p>{r.metrics_json}</p>{r.error_summary&&<p className="error-message">{r.error_summary}</p>}</article>)}</div>}
+    </section>
+    <section className="panel">
+      <div className="section-head"><div><h3>Global sending control</h3><p className="muted-note">Both this pause and the environment send flag must permit sending. The environment flag is currently {envSending?"enabled":"disabled"}.</p></div><span className="tag">{paused?"Paused":"Database pause removed"}</span></div>
+      <div className="form-actions"><button className="secondary-button" disabled={busy||paused} onClick={()=>void setPause(true)}>Pause all sending</button><button className="secondary-button" disabled={busy||!paused||role!=="owner"||!envSending} onClick={()=>void setPause(false)}>Remove pause</button></div>
+      <p className="muted-note">Outbound sending remains disabled while the environment flag is false. This dashboard cannot override that flag.</p>
+    </section>
+    <section className="panel">
+      <h3>Suppression list</h3>
+      <form className="workspace-form" onSubmit={addSuppression}>
+        <label className="field">Type<select value={type} onChange={e=>setType(e.target.value as "email"|"domain")}><option value="email">Email address</option><option value="domain">Entire domain</option></select></label>
+        <label className="field">Value<input value={value} onChange={e=>setValue(e.target.value)} placeholder={type==="email"?"person@example.com":"example.com"} required/></label>
+        <label className="field">Reason<input value={reason} onChange={e=>setReason(e.target.value)} required/></label>
+        <div className="form-actions"><button className="primary-button" disabled={busy||!value.trim()}>Add suppression</button></div>
+      </form>
+      <div className="workspace-list">{emails.map(s=><article className="panel workspace-row" key={s.id}><b>{s.email}</b><small>{s.reason} · {s.created_at}</small></article>)}{domains.map(s=><article className="panel workspace-row" key={s.id}><b>Domain: {s.domain}</b><small>{s.reason} · {s.created_at}</small></article>)}</div>
+    </section>
+  </section>;
+}
