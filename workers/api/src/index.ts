@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { jwtVerify, createRemoteJWKSet } from "jose";
 import { runRevenueAutomation } from "./automation";
+import { verifyMailflareSignature } from "./mailflare-webhook-security.js";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 interface Env {
@@ -1315,14 +1316,7 @@ app.post("/api/mailflare/webhook",async(c)=>{
   const deliveryId=(c.req.header("X-Email-Platform-Delivery")??"").trim();
   const eventHeader=(c.req.header("X-Email-Platform-Event")??"").trim();
   if(!signature||!deliveryId||deliveryId.length>200)return jsonError("Missing Mailflare signature or delivery identifier.",401);
-  try{
-    const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-    const bytes=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw)));
-    const expected=Array.from(bytes).map(v=>v.toString(16).padStart(2,"0")).join("");
-    if(signature.length!==expected.length)return jsonError("Invalid Mailflare webhook signature.",401);
-    let mismatch=0;for(let i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^signature.charCodeAt(i);
-    if(mismatch!==0)return jsonError("Invalid Mailflare webhook signature.",401);
-  }catch{return jsonError("Could not verify Mailflare webhook signature.",401);}
+  if(!await verifyMailflareSignature(secret,raw,signature))return jsonError("Invalid Mailflare webhook signature.",401);
   let payload:unknown;try{payload=JSON.parse(raw)}catch{return jsonError("Webhook payload must be valid JSON.",400);}
   if(!isRecord(payload)||!validEnum(payload.type,["message.inbound","message.outbound","message.failed"])||payload.type!==eventHeader||!isRecord(payload.data))
     return jsonError("Unsupported Mailflare webhook event.",400);
