@@ -1,0 +1,43 @@
+name: Deploy Revenue OS Staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aether-revenue-os-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Build, migrate and deploy isolated staging
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build dashboard
+        run: npm run build
+
+      - name: Type-check workspaces
+        run: npm run typecheck
+
+      - name: Apply migrations to staging D1 only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STAGING_API_TOKEN }}
+        run: npx --yes wrangler@4 d1 migrations apply aether-revenue-os-staging --remote --config workers/api/wrangler.staging.jsonc
+
+      - name: Deploy staging Worker only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STAGING_API_TOKEN }}
+        run: npx --yes wrangler@4 deploy --config workers/api/wrangler.staging.jsonc
