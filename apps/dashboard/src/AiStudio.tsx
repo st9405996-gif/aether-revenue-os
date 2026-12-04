@@ -23,6 +23,59 @@ const sectors = [
 
 const markets = ["UAE", "UK", "USA", "Singapore", "European Union", "Other / not specified"];
 
+function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
+  const parts = text.split(/(\\*\\*[^*]+\\*\\*|\\*[^*]+\\*|__[^_]+__|_[^_]+_|`[^`]+`)/g).filter(Boolean);
+  return parts.map((part, index) => {
+    const key = `${keyPrefix}-${index}`;
+    if ((part.startsWith("**") && part.endsWith("**")) || (part.startsWith("__") && part.endsWith("__"))) {
+      return <strong key={key}>{part.slice(2, -2)}</strong>;
+    }
+    if ((part.startsWith("*") && part.endsWith("*")) || (part.startsWith("_") && part.endsWith("_"))) {
+      return <em key={key}>{part.slice(1, -1)}</em>;
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return <code key={key}>{part.slice(1, -1)}</code>;
+    }
+    return part;
+  });
+}
+
+function MarkdownOutput({ value }: { value: string }) {
+  const lines = value.replace(/\\r\\n?/g, "\\n").split("\\n");
+  const blocks: React.ReactNode[] = [];
+  let list: { ordered: boolean; items: string[] } | null = null;
+  const flushList = () => {
+    if (!list) return;
+    const Tag = list.ordered ? "ol" : "ul";
+    blocks.push(<Tag key={`list-${blocks.length}`}>{list.items.map((item, i) => <li key={i}>{renderInline(item, `li-${blocks.length}-${i}`)}</li>)}</Tag>);
+    list = null;
+  };
+  lines.forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line) { flushList(); return; }
+    const bullet = line.match(/^[-*+]\\s+(.+)$/);
+    const numbered = line.match(/^\\d+[.)]\\s+(.+)$/);
+    if (bullet || numbered) {
+      const ordered = !!numbered;
+      if (list && list.ordered !== ordered) flushList();
+      if (!list) list = { ordered, items: [] };
+      list.items.push((bullet || numbered)![1]);
+      return;
+    }
+    flushList();
+    const heading = line.match(/^(#{1,3})\\s+(.+)$/);
+    if (heading) {
+      const Tag = heading[1].length === 1 ? "h3" : heading[1].length === 2 ? "h4" : "h5";
+      blocks.push(<Tag key={`h-${index}`}>{renderInline(heading[2], `h-${index}`)}</Tag>);
+    } else {
+      blocks.push(<p key={`p-${index}`}>{renderInline(line, `p-${index}`)}</p>);
+    }
+  });
+  flushList();
+  return <div className="ai-output-markdown">{blocks}</div>;
+}
+
+
 export function AiStudio({ canUse }: { canUse: boolean }) {
   const [task, setTask] = useState<Task>("lead_fit");
   const [sector, setSector] = useState(sectors[0]);
@@ -88,7 +141,7 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
     <label className="field">Company website<input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" disabled={!canUse || busy}/></label>
     <label className="field">Company information / public research<textarea rows={8} maxLength={6000} value={context} onChange={(e) => setContext(e.target.value)} placeholder="Paste company About page, services, locations, shipment/trade clues, job titles, or public company information. The AI will distinguish evidence from assumptions…" disabled={!canUse || busy}/></label>
     <div className="form-actions"><span className="muted-note">{context.length}/6000 characters · No external search</span><button className="primary-button" onClick={() => void run()} disabled={!canUse || busy || (!context.trim() && !companyName.trim() && !website.trim())}>{busy ? "Working…" : "Analyze with AETHER context"}</button></div>
-    {output && <section className="panel roadmap"><div className="eyebrow">AI OUTPUT · REVIEW BEFORE USE</div>{outputWarning && <p className="error-message" role="alert">{outputWarning}</p>}<pre className="ai-output">{output}</pre><div className="form-actions"><button className="secondary-button" onClick={() => void navigator.clipboard.writeText(output)}>Copy output</button>{(task === "research_summary" || task === "lead_fit") && <button className="primary-button" disabled={busy || !!outputWarning} onClick={() => void saveResearch()}>Save research report</button>}</div>{saved && <p className="success-message" role="status">{saved}</p>}</section>}
+    {output && <section className="panel roadmap"><div className="eyebrow">AI OUTPUT · REVIEW BEFORE USE</div>{outputWarning && <p className="error-message" role="alert">{outputWarning}</p>}<div className="ai-output"><MarkdownOutput value={output} /></div><div className="form-actions"><button className="secondary-button" onClick={() => void navigator.clipboard.writeText(output)}>Copy output</button>{(task === "research_summary" || task === "lead_fit") && <button className="primary-button" disabled={busy || !!outputWarning} onClick={() => void saveResearch()}>Save research report</button>}</div>{saved && <p className="success-message" role="status">{saved}</p>}</section>}
     {!canUse && <p className="muted-note">AI drafting is available to owner, admin and operator roles.</p>}
   </section>;
 }
