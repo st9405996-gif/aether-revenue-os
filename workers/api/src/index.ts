@@ -185,12 +185,13 @@ async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;receive
       received++;
       const inboundText=(String(message.subject??"")+" "+String(message.textBody??message.snippet??"")).slice(0,20000);
       const unsubscribeSignal=/(unsubscribe|remove me|stop emailing|do not contact|don.t contact|opt.?out)/i.test(inboundText);
-      if(unsubscribeSignal){
+      const suppressionEmail=safeEmail(sender);
+      if(unsubscribeSignal&&suppressionEmail){
         await env.DB.batch([
-          env.DB.prepare("INSERT OR IGNORE INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'inbound_reply','mailflare-poller',?)").bind(crypto.randomUUID(),sender,"Unsubscribe or do-not-contact request received by email.",receivedAt),
-          env.DB.prepare("UPDATE followup_sequences SET status='suppressed',updated_at=? WHERE lower(recipient_email)=lower(?) AND status='active'").bind(receivedAt,sender),
+          env.DB.prepare("INSERT OR IGNORE INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'inbound_reply','mailflare-poller',?)").bind(crypto.randomUUID(),suppressionEmail,"Unsubscribe or do-not-contact request received by email.",receivedAt),
+          env.DB.prepare("UPDATE followup_sequences SET status='suppressed',updated_at=? WHERE lower(recipient_email)=lower(?) AND status='active'").bind(receivedAt,suppressionEmail),
           env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id IN (SELECT id FROM followup_sequences WHERE lower(recipient_email)=lower(?) AND status='suppressed') AND status IN ('approved','scheduled')").bind(receivedAt,sender),
-          env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-poller','suppression.unsubscribe.received','email',?,?,?)").bind(crypto.randomUUID(),sender,JSON.stringify({source:"inbound_reply",mailbox_id:mailbox.id}),receivedAt)
+          env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-poller','suppression.unsubscribe.received','email',?,?,?)").bind(crypto.randomUUID(),suppressionEmail,JSON.stringify({source:"inbound_reply",mailbox_id:mailbox.id}),receivedAt)
         ]);
       }
       if(!matchedDraftId) continue;
@@ -1346,7 +1347,7 @@ app.post("/api/suppressions",async(c)=>{
   const now=new Date().toISOString(),id=crypto.randomUUID(),reason=textValue(body.reason,300)!;
   try{
     if(body.type==="email"){const email=safeEmail(body.value);if(!email)return jsonError("A valid email address is required.",400);await c.env.DB.prepare("INSERT INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'manual',?,?)").bind(id,email,reason,identity.email,now).run();}
-    else{const raw=typeof body.value==="string"?body.value.trim().toLowerCase():"";const domain=raw.replace("https://","").replace("http://","").replace(/^www\./,"").split(/[/?#]/)[0];if(!domain||domain.length>253||!domain.includes(".")||domain.includes("@")||domain.includes(" "))return jsonError("A valid domain name is required.",400);await c.env.DB.prepare("INSERT INTO suppression_domains (id,domain,reason,source,created_by,created_at) VALUES (?,?,?,'manual',?,?)").bind(id,domain,reason,identity.email,now).run();}
+    else{const raw=typeof body.value==="string"?body.value.trim().toLowerCase():"";const domain=raw.replace("https://","").replace("http://","").replace(/^www\./,"").split(/[/?#]/)[0];if(!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain))return jsonError("A valid domain name is required.",400);await c.env.DB.prepare("INSERT INTO suppression_domains (id,domain,reason,source,created_by,created_at) VALUES (?,?,?,'manual',?,?)").bind(id,domain,reason,identity.email,now).run();}
     await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'suppression.created', ?, ?, ?, ?)").bind(crypto.randomUUID(),identity.email,body.type==="email"?"suppression_email":"suppression_domain",id,JSON.stringify({type:body.type,reason}),now).run();
     return c.json({id,status:"suppressed"},201);
   }catch{return jsonError("Suppression already exists or could not be stored.",409);}
