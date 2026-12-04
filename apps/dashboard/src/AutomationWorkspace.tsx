@@ -9,7 +9,7 @@ type Suppression = {id:string;email?:string;domain?:string;reason:string;created
 type MailboxPolicy = {mailbox_id:string;country_code:string|null;timezone:string|null;daily_limit:number;sending_enabled:number;unconfigured?:boolean};
 type WebhookEvent = {delivery_id:string;event_type:string;payload_json:string;received_at:string;processing_status:string};
 export function AutomationWorkspace({role}:{role:Role}){
-  const [settings,setSettings]=useState<Settings>({research_enabled:1,drafting_enabled:1,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
+  const [settings,setSettings]=useState<Settings>({research_enabled:0,drafting_enabled:0,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
   const [runs,setRuns]=useState<Run[]>([]);
   const [eligibleMarkets,setEligibleMarkets]=useState(0);
   const [drafts,setDrafts]=useState<Draft[]>([]);
