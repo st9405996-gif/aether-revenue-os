@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 type Draft = {id:string;subject:string;body_text:string;sender_email:string|null;company_name:string|null;website:string|null;city:string|null;country:string|null;review_state:string;review_deadline_at:string|null};
@@ -48,7 +49,7 @@ export function AutomationWorkspace({role}:{role:Role}){
     }catch(e){setError(e instanceof Error?e.message:"Could not save settings.");}
     finally{setBusy(false);}
   }
-  async function addSuppression(e:React.FormEvent){
+  async function addSuppression(e:FormEvent<HTMLFormElement>){
     e.preventDefault();setBusy(true);setError("");setNotice("");
     try{
       const response=await fetch("/api/suppressions",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({type,value,reason})});
