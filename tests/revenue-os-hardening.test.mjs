@@ -10,6 +10,7 @@ const api = read("../workers/api/src/index.ts");
 const migration = read("../migrations/0009_revenue_orchestration.sql");
 const wrangler = read("../workers/api/wrangler.jsonc");
 const webhookSecurity = read("../workers/api/src/mailflare-webhook-security.js");
+const dashboard = read("../apps/dashboard/src/AutomationWorkspace.tsx");
 
 test("scheduled automation is draft-only and cannot call the Mailflare send API", () => {
   assert.match(automation, /recipient_email,sender_email,subject,body_text,status/);
@@ -37,6 +38,7 @@ test("automated drafts have a review deadline and never infer a recipient addres
   assert.match(api, /api\/review-queue/);
   assert.match(api, /requires_human_recipient_verification:true/);
   assert.ok(api.includes('app.patch("/api/email-drafts/:id"'));
+  assert.match(dashboard, /Review required:/);
   assert.match(automation, /recipient_address_missing:true/);
 });
 
