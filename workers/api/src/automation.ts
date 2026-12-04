@@ -78,7 +78,7 @@ function extractText(html:string):string {
     .replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&").replace(/&quot;/gi,'"')
     .replace(/&#39;/g,"'").replace(/&lt;/gi,"<").replace(/&gt;/gi,">").replace(/\s+/g," ").trim().slice(0,7000);
 }
-async function discoverOneCity(env:AutomationEnv,market:{country_code:string;country_name:string;locations_json:string;industries_json:string},city:string):Promise<number>{
+async function discoverOneCity(env:AutomationEnv,market:{country_code:string;country_name:string;locations_json:string;industries_json:string},city:string,limit:number):Promise<number>{
   const geoUrl=new URL("https://nominatim.openstreetmap.org/search");
   geoUrl.search=new URLSearchParams({q:city+", "+market.country_name,format:"jsonv2",limit:"1"}).toString();
   const geoRes=await fetch(geoUrl,{headers:{"User-Agent":USER_AGENT},signal:AbortSignal.timeout(9000)});
@@ -98,7 +98,7 @@ async function discoverOneCity(env:AutomationEnv,market:{country_code:string;cou
   if(!res.ok)return 0;
   const payload=await res.json() as {elements?:Array<{type:string;id:number;tags?:Record<string,string>;center?:{lat:number;lon:number}}>} ;
   let inserted=0;
-  for(const el of (payload.elements??[]).slice(0,20)){
+  for(const el of (payload.elements??[]).slice(0,Math.max(0,Math.min(20,limit)))){
     const tags=el.tags??{},name=safeText(tags.name,160),website=publicHttps(tags.website??tags["contact:website"]);
     if(!name||!website)continue;
     const evidenceText=(name+" "+Object.values(tags).join(" ")).toLowerCase();
@@ -176,7 +176,7 @@ export async function runRevenueAutomation(env:AutomationEnv):Promise<Record<str
         const cities=Array.isArray(locations.cities)?locations.cities.filter((x:unknown)=>typeof x==="string"&&x.trim()).slice(0,3):[];
         for(const city of cities){
           if(discovered>=settings.max_discoveries_per_tick||marketRemaining<=0||combinedRemaining<=0)break;
-          try{const count=await discoverOneCity(env,market,city);discovered+=count;marketRemaining-=count;combinedRemaining-=count;}catch{errors++;}
+          try{const allowance=Math.min(settings.max_discoveries_per_tick-discovered,marketRemaining,combinedRemaining);const count=await discoverOneCity(env,market,city,allowance);discovered+=count;marketRemaining-=count;combinedRemaining-=count;}catch{errors++;}
         }
       }
     }
