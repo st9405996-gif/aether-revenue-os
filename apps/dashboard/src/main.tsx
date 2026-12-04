@@ -5,6 +5,7 @@ import "./style.css";
 import { Markets } from "./Markets";
 import { AiStudio } from "./AiStudio";
 import { Workspaces } from "./Workspaces";
+import { AutomationWorkspace } from "./AutomationWorkspace";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 type Identity = { email: string; role: Role };
@@ -65,7 +66,7 @@ const formFields: Record<FormKind, { name: string; label: string; type?: string;
 
 function App() {
   const [api, setApi] = useState<ApiState>({ status: "checking" });
-  const [activeSection, setActiveSection] = useState<"overview" | "crm" | "markets" | "ai" | "prospecting" | "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings">("overview");
+  const [activeSection, setActiveSection] = useState<"overview" | "crm" | "markets" | "ai" | "prospecting" | "email" | "campaigns" | "social" | "calendar" | "analytics" | "approvals" | "activity" | "integrations" | "settings" | "automation">("overview");
   const [resource, setResource] = useState<Resource>("companies");
   const [records, setRecords] = useState<Partial<Record<Resource, Row[]>>>({});
   const [loading, setLoading] = useState(false);
@@ -192,12 +193,13 @@ function App() {
           <a className={activeSection === "activity" ? "active" : ""} href="#activity" onClick={() => setActiveSection("activity")}>Activity Logs</a>
           <a className={activeSection === "integrations" ? "active" : ""} href="#integrations" onClick={() => setActiveSection("integrations")}>Integrations</a>
           <a className={activeSection === "settings" ? "active" : ""} href="#settings" onClick={() => setActiveSection("settings")}>Settings</a>
+          <a className={activeSection === "automation" ? "active" : ""} href="#automation" onClick={() => setActiveSection("automation")}>Automation & Safety</a>
         </nav>
         <div className="sidebar-foot">Private workspace · Internal use</div>
       </aside>
       <main className="main">
         <header className="topbar">
-          <div><div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div><h1>{activeSection === "overview" ? "Overview" : activeSection === "markets" ? "Markets & Locations" : activeSection === "ai" ? "AI Research & Draft Studio" : activeSection === "crm" ? "CRM workspace" : activeSection.charAt(0).toUpperCase()+activeSection.slice(1)}</h1></div>
+          <div><div className="eyebrow">AETHER-TRADE / REVENUE OPERATIONS</div><h1>{activeSection === "overview" ? "Overview" : activeSection === "markets" ? "Markets & Locations" : activeSection === "ai" ? "AI Research & Draft Studio" : activeSection === "crm" ? "CRM workspace" : activeSection === "automation" ? "Automation & Safety" : activeSection.charAt(0).toUpperCase()+activeSection.slice(1)}</h1></div>
           <div className={`status status-${api.status}`} role="status" aria-live="polite"><i /> {statusLabel}</div>
         </header>
         {api.status === "connected" && <p className="identity">Signed in as {api.identity.email} · Role: <b>{api.identity.role}</b></p>}
@@ -229,6 +231,8 @@ function App() {
         </>}
         
         {activeSection === "markets" && <Markets canManage={api.status === "connected" && ["owner", "admin"].includes(api.identity.role)} />}
+
+        {activeSection === "automation" && api.status === "connected" && <AutomationWorkspace role={api.identity.role} />}
 
         {activeSection === "ai" && <AiStudio canUse={api.status === "connected" && api.identity.role !== "viewer"} />}
 
