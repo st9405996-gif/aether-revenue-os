@@ -135,6 +135,11 @@ export function AutomationWorkspace({role}:{role:Role}){
       {dnsResult&&<pre className="workspace-copy">{JSON.stringify(dnsResult,null,2)}</pre>}
     </section>
     <section className="panel">
+      <h3>Mailflare event intake</h3>
+      <p className="muted-note">Signed receiver endpoint: <code>/api/mailflare/webhook</code>. It remains inactive until the same webhook signing secret is configured as the Revenue OS Worker secret <code>MAILFLARE_WEBHOOK_SECRET</code> and the endpoint is added in Mailflare.</p>
+      <p className="muted-note">Current Mailflare event contract: inbound, outbound and failed. It does not provide distinct bounce or complaint events, so those cannot be automatically classified or suppressed yet. A failed send is not assumed to be a bounce.</p>
+    </section>
+    <section className="panel">
       <h3>Suppression list</h3>
       <form className="workspace-form" onSubmit={addSuppression}>
         <label className="field">Type<select value={type} onChange={e=>setType(e.target.value as "email"|"domain")}><option value="email">Email address</option><option value="domain">Entire domain</option></select></label>
