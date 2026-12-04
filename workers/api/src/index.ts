@@ -1070,6 +1070,8 @@ app.get("/api/email-schedules", async (c) => {
 app.post("/api/email-drafts/:id/schedule", async (c) => {
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can schedule approved drafts.",403);
+  const sendControl=await c.env.DB.prepare("SELECT global_paused FROM sending_controls WHERE id='default'").first<{global_paused:number}>();
+  if(!sendControl||sendControl.global_paused!==0)return jsonError("Global sending pause is active.",503);
   if(c.env.MAILFLARE_SENDING_ENABLED!=="true"||!c.env.MAILFLARE_BASE_URL||!c.env.MAILFLARE_API_TOKEN)
     return jsonError("Mailflare scheduled sending is not configured or is disabled. A dedicated send-scoped API key, base URL, mailbox allowlist and owner enablement are required.",503);
   let base:URL;
@@ -1099,8 +1101,10 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   if(!draft) return jsonError("Email draft not found.",404);
   if(draft.status!=="approved") return jsonError("Only individually approved drafts can be scheduled.",403);
   if(!draft.recipient_email||!draft.sender_email) return jsonError("Draft needs both a verified recipient and sender address.",400);
-  const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE").bind(draft.recipient_email).first();
-  if(suppressed) return jsonError("Recipient is suppressed.",403);
+  const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE LIMIT 1").bind(draft.recipient_email).first();
+  const recipientDomain=draft.recipient_email.split("@").pop()?.toLowerCase()??"";
+  const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE domain=? COLLATE NOCASE LIMIT 1").bind(recipientDomain).first():null;
+  if(suppressed||suppressedDomain)return jsonError("Recipient or recipient domain is suppressed.",403);
   const now=new Date().toISOString(),scheduleId=crypto.randomUUID();
   try {
     await c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'queued',?,?,?)")
@@ -1246,6 +1250,66 @@ app.post("/api/followups/:id/pause",async(c)=>{
   if(!result.meta.changes) return jsonError("Active follow-up sequence not found.",404);
   await c.env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id=? AND status IN ('approved','scheduled')").bind(now,id).run();
   return c.json({id,status:"paused",future_steps_cancelled:true});
+});
+app.get("/api/automation/status",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const [settings,runs,queue]=await Promise.all([
+    c.env.DB.prepare("SELECT * FROM automation_settings WHERE id='default'").first(),
+    c.env.DB.prepare("SELECT id,status,started_at,completed_at,metrics_json,error_summary FROM automation_runs ORDER BY started_at DESC LIMIT 20").all(),
+    c.env.DB.prepare("SELECT COUNT(*) AS count FROM email_drafts WHERE source_prospect_id IS NOT NULL AND status='draft'").first<{count:number}>()
+  ]);
+  return c.json({settings,runs:runs.results??[],pending_review_count:queue?.count??0,sending_enabled:false,notice:"Automation prepares research and drafts only. It never sends or schedules outbound email."});
+});
+app.put("/api/automation/settings",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||typeof body.research_enabled!=="boolean"||typeof body.drafting_enabled!=="boolean"||!Number.isInteger(body.max_discoveries_per_tick)||Number(body.max_discoveries_per_tick)<0||Number(body.max_discoveries_per_tick)>5||!Number.isInteger(body.max_drafts_per_tick)||Number(body.max_drafts_per_tick)<0||Number(body.max_drafts_per_tick)>5||!Number.isInteger(body.review_sla_hours)||Number(body.review_sla_hours)<1||Number(body.review_sla_hours)>168)return jsonError("Invalid automation settings.",400);
+  const now=new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE automation_settings SET research_enabled=?,drafting_enabled=?,max_discoveries_per_tick=?,max_drafts_per_tick=?,review_sla_hours=?,updated_by=?,updated_at=? WHERE id='default'").bind(body.research_enabled?1:0,body.drafting_enabled?1:0,body.max_discoveries_per_tick,body.max_drafts_per_tick,body.review_sla_hours,identity.email,now),
+    c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'automation.settings.updated', 'automation_settings', 'default', ?, ?)").bind(crypto.randomUUID(),identity.email,JSON.stringify(body),now)
+  ]);
+  return c.json({status:"updated",sending_enabled:false});
+});
+app.get("/api/review-queue",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const rows=await c.env.DB.prepare("SELECT d.id,d.subject,d.body_text,d.sender_email,d.status,d.created_at,d.draft_ready_at,d.review_deadline_at,d.source_prospect_id,p.company_name,p.website,p.city,p.country,p.source_url FROM email_drafts d LEFT JOIN prospecting_results p ON p.id=d.source_prospect_id WHERE d.source_prospect_id IS NOT NULL AND d.status='draft' ORDER BY d.review_deadline_at ASC LIMIT 100").all();
+  const now=Date.now();
+  return c.json({drafts:(rows.results??[]).map((row:any)=>({...row,review_state:row.review_deadline_at&&Date.parse(String(row.review_deadline_at))<now?"overdue":"pending",recipient_email:null,requires_human_recipient_verification:true})),count:(rows.results??[]).length,automatic_sending:false});
+});
+app.get("/api/suppressions",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const [emails,domains]=await Promise.all([c.env.DB.prepare("SELECT id,email,reason,source,created_by,created_at FROM suppression_list ORDER BY created_at DESC LIMIT 500").all(),c.env.DB.prepare("SELECT id,domain,reason,source,created_by,created_at FROM suppression_domains ORDER BY created_at DESC LIMIT 500").all()]);
+  return c.json({emails:emails.results??[],domains:domains.results??[]});
+});
+app.post("/api/suppressions",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!validEnum(body.type,["email","domain"])||!textValue(body.reason,300))return jsonError("Provide type, value and reason.",400);
+  const now=new Date().toISOString(),id=crypto.randomUUID(),reason=textValue(body.reason,300)!;
+  try{
+    if(body.type==="email"){const email=safeEmail(body.value);if(!email)return jsonError("A valid email address is required.",400);await c.env.DB.prepare("INSERT INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'manual',?,?)").bind(id,email,reason,identity.email,now).run();}
+    else{const raw=typeof body.value==="string"?body.value.trim().toLowerCase():"";const domain=raw.replace("https://","").replace("http://","").replace(/^www\./,"").split(/[/?#]/)[0];if(!domain||domain.length>253||!domain.includes(".")||domain.includes("@")||domain.includes(" "))return jsonError("A valid domain name is required.",400);await c.env.DB.prepare("INSERT INTO suppression_domains (id,domain,reason,source,created_by,created_at) VALUES (?,?,?,'manual',?,?)").bind(id,domain,reason,identity.email,now).run();}
+    await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'suppression.created', ?, ?, ?, ?)").bind(crypto.randomUUID(),identity.email,body.type==="email"?"suppression_email":"suppression_domain",id,JSON.stringify({type:body.type,reason}),now).run();
+    return c.json({id,status:"suppressed"},201);
+  }catch{return jsonError("Suppression already exists or could not be stored.",409);}
+});
+app.get("/api/sending-controls",async(c)=>{
+  const identity=c.get("identity");if(!privilegedRoles.includes(identity.role))return jsonError("Owner or admin access required.",403);
+  const row=await c.env.DB.prepare("SELECT global_paused,updated_by,updated_at FROM sending_controls WHERE id='default'").first();
+  return c.json({control:row,effective_sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"&&(row as any)?.global_paused===0,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+});
+app.put("/api/sending-controls",async(c)=>{
+  const identity=c.get("identity");if(identity.role!=="owner")return jsonError("Only the owner can change the global sending pause.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);if(!isRecord(body)||typeof body.global_paused!=="boolean")return jsonError("Provide global_paused as a boolean.",400);
+  const now=new Date().toISOString();
+  await c.env.DB.batch([c.env.DB.prepare("UPDATE sending_controls SET global_paused=?,updated_by=?,updated_at=? WHERE id='default'").bind(body.global_paused?1:0,identity.email,now),c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?, ?, 'sending.pause.updated', 'sending_controls', 'default', ?, ?)").bind(crypto.randomUUID(),identity.email,JSON.stringify({global_paused:body.global_paused,environment_send_flag:c.env.MAILFLARE_SENDING_ENABLED==="true"}),now)]);
+  return c.json({status:"updated",global_paused:body.global_paused,effective_sending_enabled:false,notice:"The environment send flag remains disabled; this setting cannot enable outbound sending."});
 });
 app.notFound((c) => c.req.path.startsWith("/api/") ? jsonError("API route not found.", 404) : c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
