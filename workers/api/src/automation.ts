@@ -72,6 +72,25 @@ function chooseSender(env:AutomationEnv,countryCode:string|null):string|null {
   const fallback=rows.find(m=>m.id&&m.from?.toLowerCase()==="sales@aethertrade.cloud")??rows[0];
   return (match??fallback)?.from??null;
 }
+
+async function readLimitedText(response:Response,maxBytes:number):Promise<string>{
+  const declared=Number(response.headers.get("content-length")??"0");
+  if(Number.isFinite(declared)&&declared>maxBytes){await response.body?.cancel().catch(()=>undefined);throw new Error("Company website page exceeds the research size limit");}
+  if(!response.body)return "";
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let bytes=0,text="";
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      bytes+=value.byteLength;
+      if(bytes>maxBytes){await reader.cancel().catch(()=>undefined);throw new Error("Company website page exceeds the research size limit");}
+      text+=decoder.decode(value,{stream:true});
+    }
+    text+=decoder.decode();
+    return text;
+  }catch(error){await reader.cancel().catch(()=>undefined);throw error;}
+}
+
 function extractText(html:string):string {
   return html.replace(/<(script|style|noscript|svg|nav|footer|header)[^>]*>[\s\S]*?<\/\1>/gi," ")
     .replace(/<(br|\/p|\/div|\/li|\/h[1-6])\b[^>]*>/gi," ").replace(/<[^>]+>/g," ")
@@ -120,7 +139,7 @@ async function researchAndDraft(env:AutomationEnv,p:ProspectRow,settings:{review
   const response=await fetch(url,{redirect:"manual",headers:{"User-Agent":USER_AGENT,"Accept":"text/html"},signal:AbortSignal.timeout(10000)});
   if(response.status>=300&&response.status<400)return "skipped";
   if(!response.ok||!(response.headers.get("content-type")??"").includes("text/html"))return "skipped";
-  const html=(await response.text()).slice(0,140000);
+  const html=await readLimitedText(response,140000);
   const title=html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g," ").trim()??"";
   const evidence=extractText(html);
   if(evidence.length<120)return "skipped";
