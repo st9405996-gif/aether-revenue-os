@@ -1109,6 +1109,11 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   if(!selectedMailbox) return jsonError("Choose a configured mailbox whose sender address exactly matches this draft. Add country_code to mailbox configuration for future country routing.",400);
   if(!selectedMailbox.from||selectedMailbox.from.toLowerCase()!==String(draft.sender_email??"").toLowerCase())
     return jsonError("Selected mailbox sender does not match the draft sender address.",400);
+  const mailboxPolicy=await c.env.DB.prepare("SELECT daily_limit,sending_enabled,timezone FROM mailbox_policies WHERE mailbox_id=?").bind(selectedMailbox.id).first<{daily_limit:number;sending_enabled:number;timezone:string|null}>();
+  if(!mailboxPolicy||mailboxPolicy.sending_enabled!==1||mailboxPolicy.daily_limit<1)return jsonError("This sender mailbox is disabled by its per-mailbox policy.",403);
+  const utcDay=new Date().toISOString().slice(0,10);
+  const dailyUsage=await c.env.DB.prepare("SELECT COUNT(*) AS count FROM email_schedules WHERE mailbox_id=? AND status IN ('queued','ready','sent') AND substr(created_at,1,10)=?").bind(selectedMailbox.id,utcDay).first<{count:number}>();
+  if((dailyUsage?.count??0)>=mailboxPolicy.daily_limit)return jsonError("This sender mailbox has reached its configured UTC-day scheduling limit.",429);
   const scheduledAt=new Date(body.scheduled_at);
   if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+5*60*1000) return jsonError("Schedule time must be at least five minutes in the future.",400);
   if(!draft) return jsonError("Email draft not found.",404);
@@ -1122,8 +1127,8 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   try { new Intl.DateTimeFormat("en-US",{timeZone:timezone}); } catch { return jsonError("Provide a valid IANA timezone for the schedule.",400); }
   const now=new Date().toISOString(),scheduleId=crypto.randomUUID();
   try {
-    await c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?, 'queued',?,?,?)")
-       .bind(scheduleId,id,scheduledAt.toISOString(),timezone,identity.email,now,now).run();
+    await c.env.DB.prepare("INSERT INTO email_schedules (id,email_draft_id,mailbox_id,scheduled_at,timezone,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?, 'queued',?,?,?)")
+       .bind(scheduleId,id,selectedMailbox.id,scheduledAt.toISOString(),timezone,identity.email,now,now).run();
   } catch { return jsonError("This draft already has a schedule or could not be queued.",409); }
   try {
     const response=await fetch(new URL("/api/v1/send",base),{
