@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { jwtVerify, createRemoteJWKSet } from "jose";
+import { runRevenueAutomation } from "./automation";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
 interface Env {
@@ -1255,7 +1256,8 @@ app.onError((error, c) => {
 export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    if(!env.MAILFLARE_BASE_URL||!env.MAILFLARE_API_TOKEN||(!env.MAILFLARE_MAILBOXES_JSON&&!env.MAILFLARE_MAILBOX_ID)) return;
-    ctx.waitUntil(syncMailflareInbound(env).catch(error=>console.error("Scheduled Mailflare inbound sync failed",error instanceof Error?error.message:"unknown")));
+    const jobs: Promise<unknown>[] = [runRevenueAutomation(env).catch(error => console.error("Scheduled revenue automation failed", error instanceof Error ? error.message : "unknown"))];
+    if(env.MAILFLARE_BASE_URL&&env.MAILFLARE_API_TOKEN&&(env.MAILFLARE_MAILBOXES_JSON||env.MAILFLARE_MAILBOX_ID)) jobs.push(syncMailflareInbound(env).catch(error => console.error("Scheduled Mailflare inbound sync failed", error instanceof Error ? error.message : "unknown")));
+    ctx.waitUntil(Promise.allSettled(jobs));
   }
 };
