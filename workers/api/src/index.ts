@@ -190,7 +190,7 @@ async function syncMailflareInbound(env: Env): Promise<{mailboxes:number;receive
         await env.DB.batch([
           env.DB.prepare("INSERT OR IGNORE INTO suppression_list (id,email,reason,source,created_by,created_at) VALUES (?,?,?,'inbound_reply','mailflare-poller',?)").bind(crypto.randomUUID(),suppressionEmail,"Unsubscribe or do-not-contact request received by email.",receivedAt),
           env.DB.prepare("UPDATE followup_sequences SET status='suppressed',updated_at=? WHERE lower(recipient_email)=lower(?) AND status='active'").bind(receivedAt,suppressionEmail),
-          env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id IN (SELECT id FROM followup_sequences WHERE lower(recipient_email)=lower(?) AND status='suppressed') AND status IN ('approved','scheduled')").bind(receivedAt,sender),
+          env.DB.prepare("UPDATE followup_steps SET status='cancelled',updated_at=? WHERE sequence_id IN (SELECT id FROM followup_sequences WHERE lower(recipient_email)=lower(?) AND status='suppressed') AND status IN ('approved','scheduled')").bind(receivedAt,suppressionEmail),
           env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,'mailflare-poller','suppression.unsubscribe.received','email',?,?,?)").bind(crypto.randomUUID(),suppressionEmail,JSON.stringify({source:"inbound_reply",mailbox_id:mailbox.id}),receivedAt)
         ]);
       }
