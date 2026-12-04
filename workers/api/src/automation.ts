@@ -93,7 +93,8 @@ async function researchAndDraft(env:AutomationEnv,p:ProspectRow,settings:{review
   if(!Number.isFinite(deadlineMs)||Date.now()>deadlineMs-30*60000)return "missed";
   const deadline=new Date(deadlineMs).toISOString();
   const links="\n\nLimited previews (not full product access):\nShipment Follow-Up: https://aethertrade.cloud/shipment-follow-up#interactive-demo\nDocument Intelligence: https://aethertrade.cloud/document-intake\n\nIf this workflow is relevant, we can discuss a clearly scoped pilot.";
-  const sender=chooseSender(env,(data.country_code??"") as string|null);
+  let countryCode:string|null=null;try{const meta=JSON.parse(p.details_json||"{}");countryCode=typeof meta.country_code==="string"?meta.country_code.toUpperCase():null;}catch{}
+  const sender=chooseSender(env,countryCode);
   const detail={automated_research:{source_url:url.toString(),page_title:title,verified_facts:Array.isArray(data.verified_facts)?data.verified_facts.slice(0,8):[],company_summary:safeText(data.company_summary,1200),fit_reason:safeText(data.fit_reason,1200),unknowns:safeText(data.unknowns,1200),recommended_product:product,processed_ms:Date.now()-started}};
   await env.DB.batch([
     env.DB.prepare("UPDATE prospecting_results SET status='researched',details_json=?,updated_at=? WHERE id=?").bind(JSON.stringify({existing:JSON.parse(p.details_json||"{}"),...detail}),now,p.id),
