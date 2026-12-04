@@ -4,12 +4,12 @@ import type { FormEvent } from "react";
 type Role = "owner" | "admin" | "operator" | "viewer";
 type Draft = {id:string;subject:string;body_text:string;sender_email:string|null;recipient_email:string|null;company_name:string|null;website:string|null;city:string|null;country:string|null;review_state:string;review_deadline_at:string|null};
 type Run = {id:string;status:string;started_at:string;completed_at:string|null;metrics_json:string;error_summary:string|null};
-type Settings = {research_enabled:number;drafting_enabled:number;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number};
+type Settings = {research_enabled:boolean;drafting_enabled:boolean;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number};
 type Suppression = {id:string;email?:string;domain?:string;reason:string;created_at:string};
 type MailboxPolicy = {mailbox_id:string;country_code:string|null;timezone:string|null;daily_limit:number;sending_enabled:number;unconfigured?:boolean};
 type WebhookEvent = {delivery_id:string;event_type:string;payload_json:string;received_at:string;processing_status:string};
 export function AutomationWorkspace({role}:{role:Role}){
-  const [settings,setSettings]=useState<Settings>({research_enabled:0,drafting_enabled:0,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
+  const [settings,setSettings]=useState<Settings>({research_enabled:false,drafting_enabled:false,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
   const [runs,setRuns]=useState<Run[]>([]);
   const [eligibleMarkets,setEligibleMarkets]=useState(0);
   const [drafts,setDrafts]=useState<Draft[]>([]);
@@ -45,7 +45,7 @@ export function AutomationWorkspace({role}:{role:Role}){
       ]);
       const [ad,rd,sd,cd,pd,wd]=await Promise.all([a.json(),r.json(),s.json(),c.json(),p.json(),w.json()]) as any[];
       for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd],[p,pd],[w,wd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
-      if(ad.settings)setSettings(ad.settings);
+      if(ad.settings)setSettings({...ad.settings,research_enabled:Boolean(ad.settings.research_enabled),drafting_enabled:Boolean(ad.settings.drafting_enabled)});
       setRuns(ad.runs??[]);setEligibleMarkets(ad.eligible_market_count??0);setDrafts(rd.drafts??[]);setEmails(sd.emails??[]);setDomains(sd.domains??[]);
       setPaused(cd.control?.global_paused!==0);setEnvSending(Boolean(cd.environment_send_flag));setPolicies(pd.policies??[]);setWebhookEvents(wd.events??[]);if(!policyForm&&pd.policies?.length)setPolicyForm(pd.policies[0]);
     }catch(e){setError(e instanceof Error?e.message:"Could not load automation controls.");}
@@ -105,8 +105,8 @@ export function AutomationWorkspace({role}:{role:Role}){
     <section className="panel">
       <div className="section-head"><div><h3>Research & draft pipeline</h3><p className="muted-note">Runs on the existing five-minute Cron. Eligible market targets: {eligibleMarkets}. Discovery only uses cities explicitly configured in Markets & Locations; a positive daily target and at least one city are required.</p></div><span className="tag">Draft-only</span></div>
       <div className="workspace-form">
-        <label className="field"><span><input type="checkbox" checked={Boolean(settings.research_enabled)} onChange={e=>setSettings(v=>({...v,research_enabled:e.target.checked?1:0}))}/> Enable market discovery</span></label>
-        <label className="field"><span><input type="checkbox" checked={Boolean(settings.drafting_enabled)} onChange={e=>setSettings(v=>({...v,drafting_enabled:e.target.checked?1:0}))}/> Enable research and draft preparation</span></label>
+        <label className="field"><span><input type="checkbox" checked={settings.research_enabled} onChange={e=>setSettings(v=>({...v,research_enabled:e.target.checked}))}/> Enable market discovery</span></label>
+        <label className="field"><span><input type="checkbox" checked={settings.drafting_enabled} onChange={e=>setSettings(v=>({...v,drafting_enabled:e.target.checked}))}/> Enable research and draft preparation</span></label>
         <label className="field">Max discoveries per 5-minute tick<input type="number" min="0" max="5" value={settings.max_discoveries_per_tick} onChange={e=>setSettings(v=>({...v,max_discoveries_per_tick:Number(e.target.value)}))}/></label>
         <label className="field">Max drafts per 5-minute tick<input type="number" min="0" max="5" value={settings.max_drafts_per_tick} onChange={e=>setSettings(v=>({...v,max_drafts_per_tick:Number(e.target.value)}))}/></label>
         <label className="field">Review SLA (hours)<input type="number" min="1" max="168" value={settings.review_sla_hours} onChange={e=>setSettings(v=>({...v,review_sla_hours:Number(e.target.value)}))}/></label>
