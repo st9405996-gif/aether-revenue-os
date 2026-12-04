@@ -20,6 +20,8 @@ test("scheduled automation is draft-only and cannot call the Mailflare send API"
 });
 
 test("scheduled runs are idempotent, bounded and respect configured market quotas", () => {
+  assert.match(migration, /research_enabled INTEGER NOT NULL DEFAULT 0/);
+  assert.match(migration, /drafting_enabled INTEGER NOT NULL DEFAULT 0/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS automation_locks/);
   assert.match(migration, /run_key TEXT NOT NULL UNIQUE/);
   assert.match(automation, /automation_locks/);
