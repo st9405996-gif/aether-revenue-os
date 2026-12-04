@@ -1,4 +1,13 @@
 -- Revenue orchestration metadata. Existing CRM/prospecting/email tables are reused.
+ALTER TABLE companies ADD COLUMN office_location TEXT;
+DROP INDEX IF EXISTS idx_companies_unique_domain;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_unique_office
+  ON companies(lower(domain), lower(coalesce(country_code,'')), lower(coalesce(office_location,'')))
+  WHERE domain IS NOT NULL AND trim(domain) <> '';
+CREATE TRIGGER IF NOT EXISTS audit_logs_append_only_update
+  BEFORE UPDATE ON audit_logs BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_logs_append_only_delete
+  BEFORE DELETE ON audit_logs BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;
 ALTER TABLE email_drafts ADD COLUMN source_prospect_id TEXT;
 ALTER TABLE email_drafts ADD COLUMN draft_ready_at TEXT;
 ALTER TABLE email_drafts ADD COLUMN review_deadline_at TEXT;
@@ -50,3 +59,13 @@ CREATE TABLE IF NOT EXISTS sending_controls (
 );
 INSERT OR IGNORE INTO sending_controls(id,global_paused,updated_by,updated_at)
 VALUES ('default',1,'migration',datetime('now'));
+
+CREATE TABLE IF NOT EXISTS mailbox_policies (
+  mailbox_id TEXT PRIMARY KEY,
+  country_code TEXT,
+  timezone TEXT,
+  daily_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_limit >= 0),
+  sending_enabled INTEGER NOT NULL DEFAULT 0 CHECK (sending_enabled IN (0,1)),
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
