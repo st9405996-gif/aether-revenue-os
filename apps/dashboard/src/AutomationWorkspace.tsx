@@ -38,7 +38,8 @@ export function AutomationWorkspace({role}:{role:Role}){
         fetch("/api/review-queue",{credentials:"same-origin"}),
         fetch("/api/suppressions",{credentials:"same-origin"}),
         fetch("/api/sending-controls",{credentials:"same-origin"}),
-        fetch("/api/mailbox-policies",{credentials:"same-origin"})
+        fetch("/api/mailbox-policies",{credentials:"same-origin"}),
+        fetch("/api/mailflare/webhook-events",{credentials:"same-origin"})
       ]);
       const [ad,rd,sd,cd,pd,wd]=await Promise.all([a.json(),r.json(),s.json(),c.json(),p.json(),w.json()]) as any[];
       for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd],[p,pd],[w,wd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
