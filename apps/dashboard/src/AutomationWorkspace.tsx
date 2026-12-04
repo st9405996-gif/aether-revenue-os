@@ -53,7 +53,11 @@ export function AutomationWorkspace({role}:{role:Role}){
   useEffect(()=>{void load();},[role]);
   function draftValue(d:Draft){return draftEdits[d.id]??{recipient_email:d.recipient_email??"",sender_email:d.sender_email??"",subject:d.subject,body_text:d.body_text};}
   function updateDraft(id:string,key:"recipient_email"|"sender_email"|"subject"|"body_text",value:string){
-    setDraftEdits(v=>({...v,[id]:{...drafts.find(d=>d.id===id)?draftValue(drafts.find(d=>d.id===id)!):{recipient_email:"",sender_email:"",subject:"",body_text:""},[key]:value}}));
+    setDraftEdits(v=>{
+      const draft=drafts.find(item=>item.id===id);
+      const current=v[id]??(draft?draftValue(draft):{recipient_email:"",sender_email:"",subject:"",body_text:""});
+      return {...v,[id]:{...current,[key]:value}};
+    });
   }
   async function saveDraft(d:Draft){
     const values=draftValue(d);setBusy(true);setError("");setNotice("");
