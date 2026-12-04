@@ -633,7 +633,9 @@ app.post("/api/email-drafts", async (c) => {
   const recipient = safeEmail(body.recipient_email);
   if (recipient) {
     const suppressed = await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email = ? COLLATE NOCASE LIMIT 1").bind(recipient).first();
-    if (suppressed) return jsonError("This recipient is on the suppression list; outreach is blocked.", 403);
+    const recipientDomain=recipient.split("@").pop()?.toLowerCase()??"";
+    const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
+    if (suppressed||suppressedDomain) return jsonError("This recipient or domain is on the suppression list; outreach is blocked.", 403);
   }
   const id = crypto.randomUUID(), now = new Date().toISOString();
   await c.env.DB.batch([
@@ -678,7 +680,9 @@ app.post("/api/email-drafts/:id/request-approval", async (c) => {
   if (draft.status !== "draft") return jsonError("Only draft messages can request approval.",400);
   if (draft.recipient_email) {
     const suppressed = await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email = ? COLLATE NOCASE").bind(draft.recipient_email).first();
-    if (suppressed) return jsonError("Recipient is suppressed.",403);
+    const recipientDomain=draft.recipient_email.split("@").pop()?.toLowerCase()??"";
+    const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
+    if (suppressed||suppressedDomain) return jsonError("Recipient or domain is suppressed.",403);
   }
   const approvalId=crypto.randomUUID(), now=new Date().toISOString();
   await c.env.DB.batch([
@@ -1259,7 +1263,9 @@ app.post("/api/followups",async(c)=>{
   const original=await c.env.DB.prepare("SELECT id,status,recipient_email FROM email_drafts WHERE id=?").bind(body.original_draft_id).first<{id:string;status:string;recipient_email:string|null}>();
   if(!original||original.status!=="approved"||!original.recipient_email) return jsonError("Original draft must be individually approved and have a recipient.",400);
   const suppressed=await c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE").bind(original.recipient_email).first();
-  if(suppressed) return jsonError("Recipient is suppressed.",403);
+  const recipientDomain=original.recipient_email.split("@").pop()?.toLowerCase()??"";
+  const suppressedDomain=recipientDomain?await c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(recipientDomain,recipientDomain).first():null;
+  if(suppressed||suppressedDomain) return jsonError("Recipient or domain is suppressed.",403);
   const steps:Array<{draft_id:string;delay_days:number}>=[];
   for(const raw of body.steps){
     if(!isRecord(raw)||!textValue(raw.draft_id,100)||typeof raw.delay_days!=="number"||!Number.isInteger(raw.delay_days)||raw.delay_days<2||raw.delay_days>30) return jsonError("Each step requires a draft_id and delay_days between 2 and 30.",400);
