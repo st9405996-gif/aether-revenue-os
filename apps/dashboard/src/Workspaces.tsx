@@ -21,7 +21,20 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
   const [notice,setNotice]=useState("");
   const [form,setForm]=useState<Record<string,string>>({});
   const [emailStrategy,setEmailStrategy]=useState<Row|null>(null);
-  const [mailboxes,setMailboxes]=useState<Array<{id:string;label:string;from:string}>>([]);
+  const [mailboxes,setMailboxes]=useState<Array<{id:string;label:string;from:string;country_code?:string|null}>>([]);
+  function countryCodeForMarket(value:string):string|null {
+    const hint=value.trim().toLowerCase();
+    if(/^(ae|are)$|\buae\b|united arab emirates/.test(hint)) return "AE";
+    if(/^(gb|gbr|uk)$|\buk\b|united kingdom|great britain|england|scotland|wales/.test(hint)) return "GB";
+    if(/^(us|usa)$|\busa\b|united states/.test(hint)) return "US";
+    return /^[A-Z]{2}$/.test(value.trim())?value.trim().toUpperCase():null;
+  }
+  function mailboxForMarket(value:string) {
+    const code=countryCodeForMarket(value);
+    if(!code) return undefined;
+    return mailboxes.find(m=>m.country_code===code) ??
+      mailboxes.find(m=>code==="AE"?/uae/i.test(m.label+" "+m.from):code==="GB"?/\buk\b|united kingdom/i.test(m.label+" "+m.from):code==="US"?/usa|united states/i.test(m.label+" "+m.from):false);
+  }
   const canWrite=role!=="viewer";
   const canApprove=role==="owner"||role==="admin";
 
@@ -45,7 +58,7 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
     finally{setBusy(false);}
   }
   useEffect(()=>{void load();},[section]);
-  useEffect(()=>{if(section!=="email")return;fetch("/api/mailflare/mailboxes",{credentials:"same-origin",headers:{Accept:"application/json"}}).then(async r=>{const d=await r.json() as {mailboxes?:Array<{id:string;label?:string;from?:string}>};if(r.ok)setMailboxes((d.mailboxes??[]).map(m=>({id:m.id,label:m.label??m.id,from:m.from??""})));}).catch(()=>setMailboxes([]));},[section]);
+  useEffect(()=>{if(section!=="email")return;fetch("/api/mailflare/mailboxes",{credentials:"same-origin",headers:{Accept:"application/json"}}).then(async r=>{const d=await r.json() as {mailboxes?:Array<{id:string;label?:string;from?:string;country_code?:string|null}>};if(r.ok)setMailboxes((d.mailboxes??[]).map(m=>({id:m.id,label:m.label??m.id,from:m.from??"",country_code:m.country_code??null})));}).catch(()=>setMailboxes([]));},[section]);
 
   async function sendMailflareTest() {
     if(role!=="owner"||busy) return;
@@ -145,7 +158,7 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
 
   const field=(key:string,label:string,placeholder="",type="text")=><label className="field" key={key}>{label}<input type={type} value={form[key]??""} placeholder={placeholder} onChange={e=>setForm(v=>({...v,[key]:e.target.value}))}/></label>;
   const card=(row:Row)=><article className="panel workspace-row" key={String(row.id)}>{Object.entries(row).filter(([k,v])=>v!==null&&v!==undefined&&!["id","created_by","updated_at","created_at","approval_id","provider_message_id","external_post_id","body_text","content"].includes(k)).slice(0,6).map(([k,v])=><div className="workspace-value" key={k}><small>{k.replaceAll("_"," ")}</small><b>{String(v)}</b></div>)}{typeof row.subject==="string"&&<p><b>{row.subject}</b></p>}{typeof row.body_text==="string"&&<p className="workspace-copy">{row.body_text}</p>}{typeof row.content==="string"&&<p className="workspace-copy">{row.content}</p>}{row.status==="draft"&&typeof row.id==="string"&&(section==="email"||section==="social")&&canWrite&&<button className="secondary-button" disabled={busy} onClick={()=>void requestApproval(row.id as string,section==="email"?"email":"social")}>Request approval</button>}{section==="prospecting"&&typeof row.id==="string"&&<div className="form-actions"><button className="secondary-button" disabled={busy} onClick={()=>void researchProspect(row.id as string)}>Research website</button><button className="secondary-button" disabled={busy||row.status==="imported"} onClick={()=>void importProspect(row.id as string)}>Import to CRM</button></div>}
-    {section==="email"&&row.status==="approved"&&typeof row.id==="string"&&canApprove&&<div className="form-actions"><label className="field">Schedule approved draft<input type="datetime-local" value={form.schedule_at??""} onChange={e=>setForm(v=>({...v,schedule_at:e.target.value}))}/></label>{mailboxes.length>0&&<label className="field">Mailflare sender mailbox<select value={form.mailbox_id??(mailboxes.length===1?mailboxes[0].id:"")} onChange={e=>setForm(v=>({...v,mailbox_id:e.target.value}))}><option value="">Select mailbox</option>{mailboxes.map(m=><option key={m.id} value={m.id}>{m.label} · {m.from}</option>)}</select></label>}<button className="secondary-button" disabled={busy||!form.schedule_at||(mailboxes.length>1&&!form.mailbox_id)} onClick={()=>void scheduleEmail(row.id as string)}>Queue schedule</button></div>}
+    {section==="email"&&row.status==="approved"&&typeof row.id==="string"&&canApprove&&<div className="form-actions"><label className="field">Schedule approved draft<input type="datetime-local" value={form.schedule_at??""} onChange={e=>setForm(v=>({...v,schedule_at:e.target.value}))}/></label>{mailboxes.length>0&&<label className="field">Mailflare sender mailbox<select value={form.mailbox_id??mailboxes.find(m=>m.from.toLowerCase()===String(row.sender_email??"").toLowerCase())?.id??""} onChange={e=>setForm(v=>({...v,mailbox_id:e.target.value}))}><option value="">Select mailbox</option>{mailboxes.map(m=><option key={m.id} value={m.id}>{m.label} · {m.from}</option>)}</select></label>}<button className="secondary-button" disabled={busy||!form.schedule_at||!mailboxes.some(m=>m.id===(form.mailbox_id??mailboxes.find(x=>x.from.toLowerCase()===String(row.sender_email??"").toLowerCase())?.id??""))} onClick={()=>void scheduleEmail(row.id as string)}>Queue schedule</button></div>}
     {row.status==="pending"&&typeof row.id==="string"&&section==="approvals"&&canApprove&&<div className="form-actions"><button className="secondary-button" disabled={busy} onClick={()=>void review(row.id as string,"rejected")}>Reject</button><button className="primary-button" disabled={busy} onClick={()=>void review(row.id as string,"approved")}>Approve</button></div>}</article>;
 
   return <section className="panel crm-panel workspace-panel">
@@ -156,14 +169,15 @@ export function Workspaces({ section, role }: { section: Section; role: Role }) 
 <label className="field">Company name<input value={form.strategy_company_name??""} placeholder="ABC Freight Forwarding" onChange={e=>setForm(v=>({...v,strategy_company_name:e.target.value}))}/></label>
 <label className="field">Company website<input value={form.strategy_website??""} placeholder="https://company.com" onChange={e=>setForm(v=>({...v,strategy_website:e.target.value}))}/></label>
 <label className="field">Industry<input value={form.strategy_industry??""} placeholder="Freight Forwarder" onChange={e=>setForm(v=>({...v,strategy_industry:e.target.value}))}/></label>
-<label className="field">Market / country<input value={form.strategy_market??""} placeholder="UAE" onChange={e=>setForm(v=>({...v,strategy_market:e.target.value}))}/></label>
+<label className="field">Market / country<input value={form.strategy_market??""} placeholder="UAE" onChange={e=>setForm(v=>{const next:Record<string,string>={...v,strategy_market:e.target.value};const match=mailboxForMarket(e.target.value);if(match)next.sender_email=match.from;return next;})}/></label>
+<label className="field">Sender mailbox<select value={form.sender_email??""} onChange={e=>setForm(v=>({...v,sender_email:e.target.value}))}><option value="">Choose sender mailbox</option>{mailboxes.map(m=><option key={m.id} value={m.from}>{m.label} · {m.from}{m.country_code?" · "+m.country_code:""}</option>)}</select><small>Country matching preselects the mailbox; you can change it manually.</small></label>
 <label className="field">Preferred company size (targeting only)<select value={form.strategy_employee_range??"any"} onChange={e=>setForm(v=>({...v,strategy_employee_range:e.target.value}))}><option value="any">Any size</option><option value="1-50">1–50</option><option value="51-100">51–100</option><option value="101-200">101–200</option><option value="200+">200+</option></select></label>
 <label className="field">Product to pitch<select value={form.product_focus??"recommend"} onChange={e=>setForm(v=>({...v,product_focus:e.target.value}))}><option value="recommend">AI recommends from the two products</option><option value="shipment_follow_up">Shipment Follow-Up</option><option value="document_intelligence">Document Intelligence</option></select></label>
 <label className="field">Email objective<select value={form.email_objective??"demo"} onChange={e=>setForm(v=>({...v,email_objective:e.target.value}))}><option value="demo">Introduce relevant demo</option><option value="limited_test">Invite to try limited interactive test</option><option value="discovery_call">Start a discovery conversation</option><option value="paid_pilot">Discuss a small paid pilot after demo</option></select></label>
 <label className="field">Email tone<select value={form.email_tone??"consultative"} onChange={e=>setForm(v=>({...v,email_tone:e.target.value}))}><option value="consultative">Consultative and problem-first</option><option value="professional">Professional and direct</option><option value="concise">Short and conversational</option></select></label>
 <label className="field workspace-full">Research evidence / notes (optional)<textarea rows={4} value={form.strategy_evidence??""} placeholder="Paste verified facts or the AI research summary. Do not add guessed problems." onChange={e=>setForm(v=>({...v,strategy_evidence:e.target.value}))}/></label>
 <label className="field">Recipient email (optional)<input type="email" value={form.recipient_email??""} placeholder="name@company.com" onChange={e=>setForm(v=>({...v,recipient_email:e.target.value}))}/></label>
-<label className="field">Sender email (optional)<input type="email" value={form.sender_email??""} placeholder="sales@aethertrade.cloud" onChange={e=>setForm(v=>({...v,sender_email:e.target.value}))}/></label>
+
 <div className="form-actions"><button className="primary-button" disabled={busy||!form.strategy_company_name?.trim()} type="submit">Research angle & generate email</button></div></form>
 {emailStrategy&&<article className="panel workspace-row"><h3>AI email strategy — review before saving</h3><p><b>Recommended product:</b> {String(emailStrategy.recommended_product??"Not specified")}</p><p><b>Strategy:</b> {String(emailStrategy.strategy??"")}</p><p><b>Problem hypothesis:</b> {String(emailStrategy.problem_hypothesis??"")}</p><p><b>Evidence notes:</b> {String(emailStrategy.evidence_notes??"")}</p><p><b>Unknowns:</b> {String(emailStrategy.unknowns??"")}</p></article>}
 <form className="workspace-form" onSubmit={e=>{e.preventDefault();void post("/api/email-drafts",{recipient_email:form.recipient_email||null,sender_email:form.sender_email||null,subject:form.subject,body_text:form.body_text});}}>

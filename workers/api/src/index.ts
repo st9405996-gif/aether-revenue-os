@@ -72,7 +72,19 @@ function textValue(value: unknown, max = 2000): string | null {
   return trimmed && trimmed.length <= max ? trimmed : null;
 }
 
-type MailflareMailbox = { id: string; label?: string; from?: string };
+type MailflareMailbox = { id: string; label?: string; from?: string; country_code?: string };
+
+/** Resolve an explicit ISO country code first; known aliases are a compatibility fallback. */
+function mailboxCountryCode(mailbox: MailflareMailbox): string | null {
+  const explicit = typeof mailbox.country_code === "string" ? mailbox.country_code.trim().toUpperCase() : "";
+  if (/^[A-Z]{2}$/.test(explicit)) return explicit;
+  const hint = ((mailbox.label ?? "") + " " + (mailbox.from ?? "")).toLowerCase();
+  if (/\buae\b|united arab emirates|uae-sales@/.test(hint)) return "AE";
+  if (/\buk\b|united kingdom|uk-sales@/.test(hint)) return "GB";
+  if (/\busa\b|united states|usa-sales@/.test(hint)) return "US";
+  return null;
+}
+
 
 /**
  * Cloudflare may expose a JSON-configured binding as an already-parsed object,
@@ -1047,7 +1059,7 @@ app.get("/api/mailflare/mailboxes", async (c) => {
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Mailflare mailbox allowlist is invalid.", 503);
   }
-  return c.json({mailboxes:mailboxes.filter(m=>m&&typeof m.id==="string"&&m.id.trim()).map(m=>({id:m.id,label:m.label??m.id,from:m.from??""})),sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"});
+  return c.json({mailboxes:mailboxes.filter(m=>m&&typeof m.id==="string"&&m.id.trim()).map(m=>({id:m.id,label:m.label??m.id,from:m.from??"",country_code:mailboxCountryCode(m)})),sending_enabled:c.env.MAILFLARE_SENDING_ENABLED==="true"});
 });
 
 app.get("/api/email-schedules", async (c) => {
@@ -1072,15 +1084,17 @@ app.post("/api/email-drafts/:id/schedule", async (c) => {
   if (!mailboxes.length) return jsonError("No valid Mailflare mailbox is configured.", 503);
   const id=c.req.param("id"),body=await c.req.json<unknown>().catch(()=>null);
   if(!isRecord(body)||typeof body.scheduled_at!=="string") return jsonError("Provide scheduled_at as an ISO timestamp.",400);
-  const selectedMailbox=mailboxes.find(m=>m.id===body.mailbox_id)??(body.mailbox_id===undefined&&mailboxes.length===1?mailboxes[0]:undefined);
-  if(!selectedMailbox) return jsonError("Select one configured Mailflare mailbox. Automatic sender rotation is disabled.",400);
-  if(selectedMailbox.from){
-    const senderRow=await c.env.DB.prepare("SELECT sender_email FROM email_drafts WHERE id=?").bind(c.req.param("id")).first<{sender_email:string|null}>();
-    if((senderRow?.sender_email??"").toLowerCase()!==selectedMailbox.from.toLowerCase()) return jsonError("Selected mailbox sender does not match the draft sender address.",400);
-  }
+  const draft=await c.env.DB.prepare("SELECT id,status,recipient_email,sender_email,subject,body_text FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string;recipient_email:string|null;sender_email:string|null;subject:string;body_text:string}>();
+  if(!draft) return jsonError("Email draft not found.",404);
+  const senderMatches=mailboxes.filter(m=>typeof m.from==="string"&&m.from.toLowerCase()===String(draft.sender_email??"").toLowerCase());
+  const selectedMailbox=body.mailbox_id!==undefined
+    ? mailboxes.find(m=>m.id===body.mailbox_id)
+    : senderMatches.length===1?senderMatches[0]:undefined;
+  if(!selectedMailbox) return jsonError("Choose a configured mailbox whose sender address exactly matches this draft. Add country_code to mailbox configuration for future country routing.",400);
+  if(!selectedMailbox.from||selectedMailbox.from.toLowerCase()!==String(draft.sender_email??"").toLowerCase())
+    return jsonError("Selected mailbox sender does not match the draft sender address.",400);
   const scheduledAt=new Date(body.scheduled_at);
   if(Number.isNaN(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()+5*60*1000) return jsonError("Schedule time must be at least five minutes in the future.",400);
-  const draft=await c.env.DB.prepare("SELECT id,status,recipient_email,sender_email,subject,body_text FROM email_drafts WHERE id=?").bind(id).first<{id:string;status:string;recipient_email:string|null;sender_email:string|null;subject:string;body_text:string}>();
   if(!draft) return jsonError("Email draft not found.",404);
   if(draft.status!=="approved") return jsonError("Only individually approved drafts can be scheduled.",403);
   if(!draft.recipient_email||!draft.sender_email) return jsonError("Draft needs both a verified recipient and sender address.",400);

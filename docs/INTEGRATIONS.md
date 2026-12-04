@@ -143,3 +143,23 @@ Create a server-only Mailflare adapter with:
 6. Keep production sending disabled until the account owner explicitly enables it.
 
 No API key or credential value belongs in this repository.
+
+
+## Multi-country sender mailbox routing
+- Configure each approved sender in `MAILFLARE_MAILBOXES_JSON` with `id`, `label`, `from`, and an optional ISO-3166-1 alpha-2 `country_code` (for example `AE`, `GB`, `US`).
+- Email Studio maps the market/country to the matching configured mailbox and sets the draft sender address. Operators can manually choose another configured mailbox when appropriate.
+- Scheduling resolves the provider mailbox from the draft's exact sender address when no mailbox ID is supplied, and rejects any mailbox whose sender address differs from the saved draft sender.
+- Adding a country requires creating its Mailflare mailbox, granting the dedicated API key access to that mailbox, and adding one configuration entry with its country code. No code change is required for additional countries.
+- Country matching is a convenience, not a compliance or deliverability check. No automatic sender rotation is performed.
+- Keep `MAILFLARE_SENDING_ENABLED=false` until the owner has completed adult/legal review and a separately authorized test workflow. The dashboard feature only selects a sender for drafts; it does not enable sending.
+
+
+Example configuration shape (IDs and addresses below are illustrative; use the actual mailbox records provisioned in Mailflare):
+
+```json
+[
+  { "id": "mailbox-id-ae", "label": "UAE Sales", "from": "uae-sales@example.com", "country_code": "AE" },
+  { "id": "mailbox-id-gb", "label": "UK Sales", "from": "uk-sales@example.com", "country_code": "GB" },
+  { "id": "mailbox-id-us", "label": "USA Sales", "from": "usa-sales@example.com", "country_code": "US" }
+]
+```
