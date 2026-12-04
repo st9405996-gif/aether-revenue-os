@@ -1,5 +1,5 @@
 type AutomationMailbox = {id:string;from?:string;country_code?:string;label?:string};
-type AutomationEnv = {DB:D1Database;AI:Ai;MAILFLARE_MAILBOXES_JSON?:string;MAILFLARE_MAILBOX_ID?:string};
+type AutomationEnv = {DB:D1Database;AI:Ai;MAILFLARE_MAILBOXES_JSON?:unknown;MAILFLARE_MAILBOX_ID?:string};
 type ProspectRow = {id:string;company_name:string;website:string|null;domain:string|null;city:string|null;country:string|null;industry_query:string|null;details_json:string;created_at:string;country_code?:string};
 const SYSTEM_ACTOR="revenue-os-scheduler";
 const USER_AGENT="AETHER-Revenue-OS/1.0 (scheduled company research)";
@@ -63,7 +63,7 @@ function publicHttps(value:unknown):URL|null {
 function parseMailboxes(env:AutomationEnv):AutomationMailbox[]{
   try {
     const raw=env.MAILFLARE_MAILBOXES_JSON;
-    const parsed=raw?JSON.parse(raw):env.MAILFLARE_MAILBOX_ID?[{id:env.MAILFLARE_MAILBOX_ID}]:[];
+    const parsed=raw?(typeof raw==="string"?JSON.parse(raw):raw):env.MAILFLARE_MAILBOX_ID?[{id:env.MAILFLARE_MAILBOX_ID}]:[];
     return Array.isArray(parsed)?parsed.filter((x:any)=>x&&typeof x.id==="string"):[];
   }catch{return [];}
 }
