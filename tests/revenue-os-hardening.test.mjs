@@ -36,7 +36,7 @@ test("automated drafts have a review deadline and never infer a recipient addres
   assert.match(migration, /review_deadline_at TEXT/);
   assert.match(api, /api\/review-queue/);
   assert.match(api, /requires_human_recipient_verification:true/);
-  assert.match(api, /app.patch\("\\/api\\/email-drafts\\/:id"/);
+  assert.ok(api.includes('app.patch("/api/email-drafts/:id"'));
   assert.match(automation, /recipient_address_missing:true/);
 });
 
