@@ -54,6 +54,13 @@ test("webhook receiver requires a valid HMAC and deduplicates deliveries", () =>
   assert.match(api, /INSERT OR IGNORE INTO mailflare_webhook_events/);
 });
 
+test("public website research checks DNS and caps downloaded content", () => {
+  assert.match(automation, /resolvePublicHost/);
+  assert.match(automation, /readLimitedText/);
+  assert.match(automation, /redirect:"manual"/);
+  assert.match(automation, /response page exceeds the research size limit/);
+});
+
 test("schedule and mailbox controls remain independently gated", () => {
   assert.match(migration, /mailbox_policies/);
   assert.match(migration, /sending_controls/);
