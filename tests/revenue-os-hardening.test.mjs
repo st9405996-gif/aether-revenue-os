@@ -60,6 +60,7 @@ test("webhook receiver requires a valid HMAC and deduplicates deliveries", () =>
   assert.match(migration, /mailflare_webhook_events/);
   assert.match(api, /MAILFLARE_WEBHOOK_SECRET/);
   assert.match(api, /verifyMailflareSignature/);
+  assert.match(api, /readRequestBodyLimited\(c\.req\.raw,32768\)/);
   assert.match(webhookSecurity, /crypto\.subtle\.sign/);
   assert.match(api, /INSERT OR IGNORE INTO mailflare_webhook_events/);
   assert.match(api, /UPDATE email_schedules SET status/);
