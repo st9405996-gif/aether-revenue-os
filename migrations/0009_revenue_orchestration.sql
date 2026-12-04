@@ -18,8 +18,8 @@ CREATE INDEX IF NOT EXISTS idx_email_drafts_review_queue
 
 CREATE TABLE IF NOT EXISTS automation_settings (
   id TEXT PRIMARY KEY CHECK (id = 'default'),
-  research_enabled INTEGER NOT NULL DEFAULT 1 CHECK (research_enabled IN (0,1)),
-  drafting_enabled INTEGER NOT NULL DEFAULT 1 CHECK (drafting_enabled IN (0,1)),
+  research_enabled INTEGER NOT NULL DEFAULT 0 CHECK (research_enabled IN (0,1)),
+  drafting_enabled INTEGER NOT NULL DEFAULT 0 CHECK (drafting_enabled IN (0,1)),
   max_discoveries_per_tick INTEGER NOT NULL DEFAULT 1 CHECK (max_discoveries_per_tick BETWEEN 0 AND 5),
   max_drafts_per_tick INTEGER NOT NULL DEFAULT 1 CHECK (max_drafts_per_tick BETWEEN 0 AND 5),
   review_sla_hours INTEGER NOT NULL DEFAULT 24 CHECK (review_sla_hours BETWEEN 1 AND 168),
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS automation_settings (
 );
 INSERT OR IGNORE INTO automation_settings
   (id,research_enabled,drafting_enabled,max_discoveries_per_tick,max_drafts_per_tick,review_sla_hours,updated_by,updated_at)
-VALUES ('default',1,1,1,1,24,'migration',datetime('now'));
+VALUES ('default',0,0,1,1,24,'migration',datetime('now'));
 
 CREATE TABLE IF NOT EXISTS automation_runs (
   id TEXT PRIMARY KEY,
