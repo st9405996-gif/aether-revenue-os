@@ -117,14 +117,23 @@ export async function runRevenueAutomation(env:AutomationEnv):Promise<Record<str
   let discovered=0,drafts=0,missed=0,errors=0;
   try{
     if(settings.research_enabled&&settings.max_discoveries_per_tick>0){
-      const markets=await env.DB.prepare("SELECT country_code,country_name,locations_json,industries_json FROM market_targets WHERE enabled=1 ORDER BY updated_at ASC LIMIT 10").all<{country_code:string;country_name:string;locations_json:string;industries_json:string}>();
+      const markets=await env.DB.prepare("SELECT country_code,country_name,locations_json,industries_json,daily_target FROM market_targets WHERE enabled=1 AND daily_target>0 ORDER BY updated_at ASC LIMIT 10").all<{country_code:string;country_name:string;locations_json:string;industries_json:string;daily_target:number}>();
+      const utcDay=nowIso().slice(0,10);
+      const quota=await env.DB.prepare("SELECT quota_mode,combined_daily_target FROM market_settings WHERE id='default'").first<{quota_mode:string;combined_daily_target:number}>();
+      let combinedRemaining=Number.MAX_SAFE_INTEGER;
+      if(quota?.quota_mode==="combined"){
+        const used=await env.DB.prepare("SELECT COUNT(*) AS count FROM prospecting_results WHERE substr(created_at,1,10)=?").bind(utcDay).first<{count:number}>();
+        combinedRemaining=Math.max(0,(quota.combined_daily_target??0)-(used?.count??0));
+      }
       for(const market of markets.results??[]){
-        if(discovered>=settings.max_discoveries_per_tick)break;
+        if(discovered>=settings.max_discoveries_per_tick||combinedRemaining<=0)break;
+        const marketUsed=await env.DB.prepare("SELECT COUNT(*) AS count FROM prospecting_results WHERE country=? AND substr(created_at,1,10)=?").bind(market.country_name,utcDay).first<{count:number}>();
+        let marketRemaining=Math.max(0,market.daily_target-(marketUsed?.count??0));
         let locations:any={};try{locations=JSON.parse(market.locations_json)}catch{}
         const cities=Array.isArray(locations.cities)?locations.cities.filter((x:unknown)=>typeof x==="string"&&x.trim()).slice(0,3):[];
         for(const city of cities){
-          if(discovered>=settings.max_discoveries_per_tick)break;
-          try{discovered+=await discoverOneCity(env,market,city);}catch{errors++;}
+          if(discovered>=settings.max_discoveries_per_tick||marketRemaining<=0||combinedRemaining<=0)break;
+          try{const count=await discoverOneCity(env,market,city);discovered+=count;marketRemaining-=count;combinedRemaining-=count;}catch{errors++;}
         }
       }
     }
