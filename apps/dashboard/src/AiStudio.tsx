@@ -31,12 +31,13 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
   const [website, setWebsite] = useState("");
   const [context, setContext] = useState("");
   const [output, setOutput] = useState("");
+  const [outputWarning, setOutputWarning] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState("");
 
   async function run() {
-    setBusy(true); setError(""); setOutput("");
+    setBusy(true); setError(""); setOutput(""); setOutputWarning("");
     const businessContext = [
       "USER-SELECTED COMPANY PROFILE",
       `Company: ${companyName.trim() || "Not provided"}`,
@@ -52,15 +53,18 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ task, context: businessContext })
       });
-      const data = await response.json() as { error?: string; result?: unknown; model?: string };
+      const data = await response.json() as { error?: string; result?: string; model?: string; truncated?: boolean };
       if (!response.ok) throw new Error(data.error || "AI request failed.");
-      setOutput(typeof data.result === "string" ? data.result : JSON.stringify(data.result, null, 2));
+      if (typeof data.result !== "string" || !data.result.trim()) throw new Error("AI returned an empty response. Please retry.");
+      setOutput(data.result.trim());
+      if (data.truncated) setOutputWarning("AI response reached its output limit and may be incomplete. Do not save or use this report; run it again after adjusting the supplied context.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "AI request failed.");
     } finally { setBusy(false); }
   }
 
   async function saveResearch() {
+    if (outputWarning) { setError("This response is incomplete and cannot be saved. Run the AI task again first."); return; }
     setBusy(true); setError(""); setSaved("");
     try {
       const response = await fetch("/api/research-reports", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary: output, sources: website.trim() ? [website.trim()] : [], confidence: "AI-assisted; evidence not independently verified" }) });
@@ -84,7 +88,7 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
     <label className="field">Company website<input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" disabled={!canUse || busy}/></label>
     <label className="field">Company information / public research<textarea rows={8} maxLength={6000} value={context} onChange={(e) => setContext(e.target.value)} placeholder="Paste company About page, services, locations, shipment/trade clues, job titles, or public company information. The AI will distinguish evidence from assumptions…" disabled={!canUse || busy}/></label>
     <div className="form-actions"><span className="muted-note">{context.length}/6000 characters · No external search</span><button className="primary-button" onClick={() => void run()} disabled={!canUse || busy || (!context.trim() && !companyName.trim() && !website.trim())}>{busy ? "Working…" : "Analyze with AETHER context"}</button></div>
-    {output && <section className="panel roadmap"><div className="eyebrow">AI OUTPUT · REVIEW BEFORE USE</div><pre className="ai-output">{output}</pre><div className="form-actions"><button className="secondary-button" onClick={() => void navigator.clipboard.writeText(output)}>Copy output</button>{(task === "research_summary" || task === "lead_fit") && <button className="primary-button" disabled={busy} onClick={() => void saveResearch()}>Save research report</button>}</div>{saved && <p className="success-message" role="status">{saved}</p>}</section>}
+    {output && <section className="panel roadmap"><div className="eyebrow">AI OUTPUT · REVIEW BEFORE USE</div>{outputWarning && <p className="error-message" role="alert">{outputWarning}</p>}<pre className="ai-output">{output}</pre><div className="form-actions"><button className="secondary-button" onClick={() => void navigator.clipboard.writeText(output)}>Copy output</button>{(task === "research_summary" || task === "lead_fit") && <button className="primary-button" disabled={busy || !!outputWarning} onClick={() => void saveResearch()}>Save research report</button>}</div>{saved && <p className="success-message" role="status">{saved}</p>}</section>}
     {!canUse && <p className="muted-note">AI drafting is available to owner, admin and operator roles.</p>}
   </section>;
 }
