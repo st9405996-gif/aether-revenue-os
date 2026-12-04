@@ -32,7 +32,7 @@ function jsonError(message: string, status: 400 | 401 | 403 | 404 | 409 | 429 | 
 
 const resourceFields: Record<Resource, { fields: string[]; required: string[] }> = {
   companies: {
-    fields: ["name", "website", "domain", "country_code", "market", "industry", "employee_range", "notes"],
+    fields: ["name", "website", "domain", "country_code", "office_location", "market", "industry", "employee_range", "notes"],
     required: ["name"]
   },
   contacts: {
@@ -378,7 +378,7 @@ app.post("/api/crm/:resource", async (c) => {
     const rawWebsite = typeof body.website === "string" ? body.website.trim() : "";
     let domain = rawDomain;
     if (!domain && rawWebsite) { try { domain = new URL(rawWebsite.startsWith("http") ? rawWebsite : "https://" + rawWebsite).hostname.toLowerCase().replace(/^www\./, ""); } catch { return jsonError("Company website must be a valid URL.", 400); } }
-    if (domain) { const duplicate = await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? OR lower(website)=? LIMIT 1").bind(domain, rawWebsite.toLowerCase()).first<{id:string;name:string}>(); if (duplicate) return jsonError("Possible duplicate company already exists: " + duplicate.name, 409); }
+    if (domain) { const countryCode = typeof body.country_code === "string" ? body.country_code.trim().toUpperCase() : ""; const officeLocation = typeof body.office_location === "string" ? body.office_location.trim() : ""; const duplicate = await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? AND lower(coalesce(country_code,''))=lower(?) AND lower(coalesce(office_location,''))=lower(?) LIMIT 1").bind(domain, countryCode, officeLocation).first<{id:string;name:string}>(); if (duplicate) return jsonError("Possible duplicate company office already exists: " + duplicate.name, 409); }
   }
   if (resource === "tasks" && Boolean(body.entity_type) !== Boolean(body.entity_id)) {
     return jsonError("Tasks must provide both entity_type and entity_id, or neither.", 400);
@@ -954,12 +954,15 @@ app.post("/api/prospecting/:id/import", async (c) => {
   const id=c.req.param("id"),prospect=await c.env.DB.prepare("SELECT * FROM prospecting_results WHERE id=?").bind(id).first<Record<string,unknown>>();
   if(!prospect) return jsonError("Prospect not found.",404);
   const domain=String(prospect.domain??"");
-  const duplicate=await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? LIMIT 1").bind(domain).first<{id:string;name:string}>();
-  if(duplicate) return jsonError("Company already exists in CRM: "+duplicate.name,409);
+  let prospectMeta:Record<string,unknown>={};try{prospectMeta=JSON.parse(String(prospect.details_json??"{}")) as Record<string,unknown>}catch{}
+  const countryCode=typeof prospectMeta.country_code==="string"?prospectMeta.country_code.toUpperCase():null;
+  const officeLocation=String(prospect.city??"");
+  const duplicate=await c.env.DB.prepare("SELECT id,name FROM companies WHERE lower(domain)=? AND lower(coalesce(country_code,''))=lower(?) AND lower(coalesce(office_location,''))=lower(?) LIMIT 1").bind(domain,countryCode??"",officeLocation).first<{id:string;name:string}>();
+  if(duplicate) return jsonError("Company office already exists in CRM: "+duplicate.name,409);
   const companyId=crypto.randomUUID(),now=new Date().toISOString();
   await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO companies (id,name,website,domain,country_code,market,industry,notes,created_by,created_at,updated_at,owner_email) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(companyId,String(prospect.company_name),String(prospect.website),domain,null,String(prospect.country),String(prospect.industry_query),"Discovered via OpenStreetMap. Source: "+String(prospect.source_url),identity.email,now,now,identity.email),
+    c.env.DB.prepare("INSERT INTO companies (id,name,website,domain,country_code,office_location,market,industry,notes,created_by,created_at,updated_at,owner_email) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(companyId,String(prospect.company_name),String(prospect.website),domain,countryCode,officeLocation,String(prospect.country),String(prospect.industry_query),"Discovered via OpenStreetMap. Source: "+String(prospect.source_url),identity.email,now,now,identity.email),
     c.env.DB.prepare("UPDATE prospecting_results SET status='imported',updated_at=? WHERE id=?").bind(now,id),
     c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'prospecting.imported','company',?,?,?)")
       .bind(crypto.randomUUID(),identity.email,companyId,JSON.stringify({prospect_id:id,source_url:prospect.source_url}),now)
