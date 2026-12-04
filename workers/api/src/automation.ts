@@ -5,13 +5,55 @@ const SYSTEM_ACTOR="revenue-os-scheduler";
 const USER_AGENT="AETHER-Revenue-OS/1.0 (scheduled company research)";
 const nowIso=()=>new Date().toISOString();
 const safeText=(v:unknown,max=2000)=>typeof v==="string"&&v.trim()&&v.length<=max?v.trim():null;
+
+function forbiddenHost(host:string):boolean {
+  const h=host.toLowerCase().replace(/\\.$/,"");
+  const wildcard=["nip.io","sslip.io","xip.io","traefik.me","localtest.me","lvh.me","localhost.run"];
+  return h==="localhost"||h==="local"||h==="internal"||h==="test"||h==="home.arpa"||h.endsWith(".localhost")||h.endsWith(".local")||h.endsWith(".internal")||h.endsWith(".test")||h.endsWith(".home.arpa")||wildcard.some(x=>h===x||h.endsWith("."+x));
+}
+function isPublicIpv4(value:string):boolean {
+  const parts=value.split(".").map(Number);
+  if(parts.length!==4||parts.some(v=>!Number.isInteger(v)||v<0||v>255))return false;
+  const [a,b]=parts;
+  if(a===10||a===127||a===0||a>=224)return false;
+  if(a===172&&b>=16&&b<=31)return false;
+  if(a===192&&b===168)return false;
+  if(a===169&&b===254)return false;
+  if(a===100&&b>=64&&b<=127)return false;
+  if(a===192&&b===0)return false;
+  if(a===198&&(b===18||b===19))return false;
+  return true;
+}
+function isPublicAddress(address:string):boolean {
+  const value=address.trim().toLowerCase();
+  if(!value.includes(":"))return isPublicIpv4(value);
+  const mapped=/^::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$/.exec(value);
+  if(mapped)return isPublicIpv4(mapped[1]);
+  if(value==="::"||value==="::1")return false;
+  return !/^(f[cd]|fe[89ab]|ff)/.test(value);
+}
+async function resolvePublicHost(hostname:string):Promise<void>{
+  const lookup=async(type:"A"|"AAAA")=>{
+    const url=new URL("https://cloudflare-dns.com/dns-query");
+    url.searchParams.set("name",hostname);url.searchParams.set("type",type);
+    const response=await fetch(url,{headers:{accept:"application/dns-json"},signal:AbortSignal.timeout(5000)});
+    if(!response.ok)throw new Error("DNS verification failed");
+    const payload=await response.json() as {Status:number;Answer?:Array<{data:string}>};
+    if(payload.Status!==0&&payload.Status!==3)throw new Error("DNS verification returned an error");
+    return (payload.Answer??[]).map(a=>a.data);
+  };
+  const [v4,v6]=await Promise.all([lookup("A"),lookup("AAAA")]);
+  const addresses=[...v4,...v6];
+  if(!addresses.length||addresses.some(a=>!isPublicAddress(a)))throw new Error("Website host does not resolve exclusively to public IP addresses");
+}
+
 function publicHttps(value:unknown):URL|null {
   if(typeof value!=="string"||value.length>500)return null;
   try {
     const u=new URL(value.startsWith("http")?value:"https://"+value);
     const h=u.hostname.toLowerCase();
     if(u.protocol!=="https:"||u.username||u.password||u.port||h.includes(":")||!h.includes(".")||
-      h==="localhost"||h.endsWith(".local")||h.endsWith(".internal")||
+      forbiddenHost(h)||
       /^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(h)||
       /^\[?(::1|fc[0-9a-f]{2}:|fe80:)/i.test(h)||/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return null;
     return u;
@@ -74,6 +116,7 @@ async function researchAndDraft(env:AutomationEnv,p:ProspectRow,settings:{review
   const already=await env.DB.prepare("SELECT id FROM email_drafts WHERE source_prospect_id=? LIMIT 1").bind(p.id).first();
   if(already)return "skipped";
   const started=Date.now();
+  await resolvePublicHost(url.hostname);
   const response=await fetch(url,{redirect:"manual",headers:{"User-Agent":USER_AGENT,"Accept":"text/html"},signal:AbortSignal.timeout(10000)});
   if(response.status>=300&&response.status<400)return "skipped";
   if(!response.ok||!(response.headers.get("content-type")??"").includes("text/html"))return "skipped";
