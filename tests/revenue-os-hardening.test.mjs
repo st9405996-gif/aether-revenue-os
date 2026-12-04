@@ -9,10 +9,10 @@ const migration = read("../migrations/0009_revenue_orchestration.sql");
 const wrangler = read("../workers/api/wrangler.jsonc");
 
 test("scheduled automation is draft-only and cannot call the Mailflare send API", () => {
-  assert.match(automation, /recipient_email, sender_email, subject, body_text, status/);
+  assert.match(automation, /recipient_email,sender_email,subject,body_text,status/);
   assert.match(automation, /VALUES \(\?,NULL,/);
   assert.doesNotMatch(automation, /\/api\/v1\/send/);
-  assert.match(wrangler, /MAILFLARE_SENDING_ENABLED\\?*": "false"/);
+  assert.match(wrangler, /MAILFLARE_SENDING_ENABLED": "false"/);
 });
 
 test("scheduled runs are idempotent, bounded and respect configured market quotas", () => {
