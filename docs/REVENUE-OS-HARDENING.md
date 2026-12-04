@@ -16,7 +16,7 @@ This document describes the Phase A-D hardening branch. It is not a production d
 
 - The pipeline uses Workers AI to prepare a draft from public website evidence and saves it in the existing `email_drafts` table.
 - Drafts have no recipient email address. The system does not infer or guess a person's email.
-- Drafts are stored in `draft` status with `draft_ready_at` and `review_deadline_at`; the authenticated Review Queue API and dashboard section display them.
+- Drafts are stored in `draft` status with `draft_ready_at` and `review_deadline_at`; the authenticated Review Queue API and dashboard section display them, with an in-app alert while drafts await review.
 - If the prospect's review deadline is already inside the 30-minute readiness buffer, the pipeline marks the run metric as missed and does not create a late draft.
 - The AI is constrained to the two limited-preview products and may return insufficient evidence. Generated copy must not claim live inbox, ERP/TMS, customs or government integrations.
 - A human must verify the contact address, sender, evidence, subject and body before the existing approval workflow can be used.
