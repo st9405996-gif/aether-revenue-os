@@ -97,3 +97,13 @@ test("schedule and mailbox controls remain independently gated", () => {
   assert.match(api, /valid IANA timezone/);
   assert.match(api, /daily_limit/);
 });
+
+
+test("dashboard automation settings sends boolean flags accepted by the API", () => {
+  assert.match(dashboard, /research_enabled:Boolean\\(ad\\.settings\\.research_enabled\\)/);
+  assert.match(dashboard, /drafting_enabled:Boolean\\(ad\\.settings\\.drafting_enabled\\)/);
+  assert.match(dashboard, /research_enabled:e\\.target\\.checked/);
+  assert.match(dashboard, /drafting_enabled:e\\.target\\.checked/);
+  assert.match(api, /typeof body\\.research_enabled!==\"boolean\"/);
+  assert.match(api, /typeof body\\.drafting_enabled!==\"boolean\"/);
+});
