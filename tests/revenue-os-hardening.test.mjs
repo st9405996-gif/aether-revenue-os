@@ -21,6 +21,9 @@ test("scheduled runs are idempotent, bounded and respect configured market quota
   assert.match(automation, /automation_locks/);
   assert.match(automation, /max_discoveries_per_tick/);
   assert.match(automation, /max_drafts_per_tick/);
+  assert.match(migration, /automation_attempts INTEGER NOT NULL DEFAULT 0/);
+  assert.match(automation, /deferProspect/);
+  assert.match(automation, /automation_processed_at IS NULL/);
   assert.match(automation, /daily_target/);
   assert.match(automation, /combined_daily_target/);
 });
