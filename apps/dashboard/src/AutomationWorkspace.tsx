@@ -6,6 +6,7 @@ type Draft = {id:string;subject:string;body_text:string;sender_email:string|null
 type Run = {id:string;status:string;started_at:string;completed_at:string|null;metrics_json:string;error_summary:string|null};
 type Settings = {research_enabled:number;drafting_enabled:number;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number};
 type Suppression = {id:string;email?:string;domain?:string;reason:string;created_at:string};
+type MailboxPolicy = {mailbox_id:string;country_code:string|null;timezone:string|null;daily_limit:number;sending_enabled:number;unconfigured?:boolean};
 export function AutomationWorkspace({role}:{role:Role}){
   const [settings,setSettings]=useState<Settings>({research_enabled:1,drafting_enabled:1,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
   const [runs,setRuns]=useState<Run[]>([]);
@@ -13,6 +14,11 @@ export function AutomationWorkspace({role}:{role:Role}){
   const [emails,setEmails]=useState<Suppression[]>([]);
   const [domains,setDomains]=useState<Suppression[]>([]);
   const [paused,setPaused]=useState(true);
+  const [policies,setPolicies]=useState<MailboxPolicy[]>([]);
+  const [policyForm,setPolicyForm]=useState<MailboxPolicy|null>(null);
+  const [domain,setDomain]=useState("aethertrade.cloud");
+  const [selector,setSelector]=useState("");
+  const [dnsResult,setDnsResult]=useState<Record<string,unknown>|null>(null);
   const [envSending,setEnvSending]=useState(false);
   const [type,setType]=useState<"email"|"domain">("email");
   const [value,setValue]=useState("");
@@ -25,17 +31,18 @@ export function AutomationWorkspace({role}:{role:Role}){
     if(!allowed)return;
     setBusy(true);setError("");
     try{
-      const [a,r,s,c]=await Promise.all([
+      const [a,r,s,c,p]=await Promise.all([
         fetch("/api/automation/status",{credentials:"same-origin"}),
         fetch("/api/review-queue",{credentials:"same-origin"}),
         fetch("/api/suppressions",{credentials:"same-origin"}),
-        fetch("/api/sending-controls",{credentials:"same-origin"})
+        fetch("/api/sending-controls",{credentials:"same-origin"}),
+        fetch("/api/mailbox-policies",{credentials:"same-origin"})
       ]);
-      const [ad,rd,sd,cd]=await Promise.all([a.json(),r.json(),s.json(),c.json()]) as any[];
-      for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
+      const [ad,rd,sd,cd,pd]=await Promise.all([a.json(),r.json(),s.json(),c.json(),p.json()]) as any[];
+      for(const [response,data] of [[a,ad],[r,rd],[s,sd],[c,cd],[p,pd]] as any[])if(!response.ok)throw new Error(data.error||"Could not load automation controls.");
       if(ad.settings)setSettings(ad.settings);
       setRuns(ad.runs??[]);setDrafts(rd.drafts??[]);setEmails(sd.emails??[]);setDomains(sd.domains??[]);
-      setPaused(cd.control?.global_paused!==0);setEnvSending(Boolean(cd.environment_send_flag));
+      setPaused(cd.control?.global_paused!==0);setEnvSending(Boolean(cd.environment_send_flag));setPolicies(pd.policies??[]);if(!policyForm&&pd.policies?.length)setPolicyForm(pd.policies[0]);
     }catch(e){setError(e instanceof Error?e.message:"Could not load automation controls.");}
     finally{setBusy(false);}
   }
@@ -101,6 +108,31 @@ export function AutomationWorkspace({role}:{role:Role}){
       <div className="section-head"><div><h3>Global sending control</h3><p className="muted-note">Both this pause and the environment send flag must permit sending. The environment flag is currently {envSending?"enabled":"disabled"}.</p></div><span className="tag">{paused?"Paused":"Database pause removed"}</span></div>
       <div className="form-actions"><button className="secondary-button" disabled={busy||paused} onClick={()=>void setPause(true)}>Pause all sending</button><button className="secondary-button" disabled={busy||!paused||role!=="owner"||!envSending} onClick={()=>void setPause(false)}>Remove pause</button></div>
       <p className="muted-note">Outbound sending remains disabled while the environment flag is false. This dashboard cannot override that flag.</p>
+    </section>
+
+    <section className="panel">
+      <h3>Per-mailbox policy</h3>
+      <p className="muted-note">Each mailbox has its own explicit enable flag, daily cap and timezone. A zero cap disables scheduling. The environment-level send flag remains an independent hard stop.</p>
+      {policies.length===0?<p className="empty-state">No configured Mailflare mailboxes were returned.</p>:<>
+        <label className="field">Mailbox<select value={policyForm?.mailbox_id??policies[0].mailbox_id} onChange={e=>setPolicyForm(policies.find(p=>p.mailbox_id===e.target.value)??null)}>{policies.map(p=><option key={p.mailbox_id} value={p.mailbox_id}>{p.mailbox_id}</option>)}</select></label>
+        {policyForm&&<div className="workspace-form">
+          <label className="field">Country code<input maxLength={2} value={policyForm.country_code??""} onChange={e=>setPolicyForm(v=>v?({...v,country_code:e.target.value.toUpperCase()}):v)}/></label>
+          <label className="field">IANA timezone<input value={policyForm.timezone??""} placeholder="Europe/London" onChange={e=>setPolicyForm(v=>v?({...v,timezone:e.target.value}):v)}/></label>
+          <label className="field">Daily scheduling cap (UTC day)<input type="number" min="0" max="1000" value={policyForm.daily_limit} onChange={e=>setPolicyForm(v=>v?({...v,daily_limit:Number(e.target.value)}):v)}/></label>
+          <label className="field"><span><input type="checkbox" checked={policyForm.sending_enabled===1} onChange={e=>setPolicyForm(v=>v?({...v,sending_enabled:e.target.checked?1:0}):v)}/> Allow this mailbox (still requires environment send flag)</span></label>
+          <div className="form-actions"><button className="primary-button" disabled={busy||role!=="owner"} onClick={async()=>{setBusy(true);setError("");try{const response=await fetch("/api/mailbox-policies",{method:"PUT",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...policyForm,sending_enabled:policyForm.sending_enabled===1})});const data=await response.json() as {error?:string};if(!response.ok)throw new Error(data.error||"Could not save mailbox policy.");setNotice("Mailbox policy saved; environment-level sending remains disabled.");await load();}catch(e){setError(e instanceof Error?e.message:"Could not save mailbox policy.");}finally{setBusy(false);}}}>Save mailbox policy</button></div>
+        </div>}
+      </>}
+    </section>
+    <section className="panel">
+      <h3>DNS authentication inspector</h3>
+      <p className="muted-note">Read-only TXT lookup. Record presence is not a deliverability guarantee; DKIM inspection requires the exact selector configured by your mail provider.</p>
+      <div className="workspace-form">
+        <label className="field">Domain<input value={domain} onChange={e=>setDomain(e.target.value)}/></label>
+        <label className="field">DKIM selector (optional)<input value={selector} onChange={e=>setSelector(e.target.value)} placeholder="e.g. resend"/></label>
+        <div className="form-actions"><button className="secondary-button" disabled={busy||!domain.trim()} onClick={async()=>{setBusy(true);setError("");setDnsResult(null);try{const q=new URLSearchParams({domain,...(selector?{selector}:{})});const response=await fetch("/api/domain-auth?"+q.toString(),{credentials:"same-origin"});const data=await response.json() as Record<string,unknown>&{error?:string};if(!response.ok)throw new Error(data.error||"DNS lookup failed.");setDnsResult(data);}catch(e){setError(e instanceof Error?e.message:"DNS lookup failed.");}finally{setBusy(false);}}}>Inspect DNS records</button></div>
+      </div>
+      {dnsResult&&<pre className="workspace-copy">{JSON.stringify(dnsResult,null,2)}</pre>}
     </section>
     <section className="panel">
       <h3>Suppression list</h3>
