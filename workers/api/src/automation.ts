@@ -10,7 +10,7 @@ function publicHttps(value:unknown):URL|null {
   try {
     const u=new URL(value.startsWith("http")?value:"https://"+value);
     const h=u.hostname.toLowerCase();
-    if(u.protocol!=="https:"||u.username||u.password||u.port||!h.includes(".")||
+    if(u.protocol!=="https:"||u.username||u.password||u.port||h.includes(":")||!h.includes(".")||
       h==="localhost"||h.endsWith(".local")||h.endsWith(".internal")||
       /^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(h)||
       /^\[?(::1|fc[0-9a-f]{2}:|fe80:)/i.test(h)||/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return null;
@@ -108,9 +108,12 @@ async function researchAndDraft(env:AutomationEnv,p:ProspectRow,settings:{review
 export async function runRevenueAutomation(env:AutomationEnv):Promise<Record<string,number|string>>{
   const settings=await env.DB.prepare("SELECT research_enabled,drafting_enabled,max_discoveries_per_tick,max_drafts_per_tick,review_sla_hours FROM automation_settings WHERE id='default'").first<{research_enabled:number;drafting_enabled:number;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number}>();
   if(!settings||(!settings.research_enabled&&!settings.drafting_enabled))return {status:"disabled",discovered:0,drafts:0,missed:0};
-  const slot=Math.floor(Date.now()/300000),runKey="revenue-automation:"+slot,id=crypto.randomUUID(),started=nowIso();
+  const slot=Math.floor(Date.now()/300000),runKey="revenue-automation:"+slot,id=crypto.randomUUID(),started=nowIso(),lockOwner=crypto.randomUUID();
+  const leaseUntil=new Date(Date.now()+10*60*1000).toISOString();
+  const lock=await env.DB.prepare("INSERT INTO automation_locks (id,owner_id,lease_until,updated_at) VALUES ('default',?,?,?) ON CONFLICT(id) DO UPDATE SET owner_id=excluded.owner_id,lease_until=excluded.lease_until,updated_at=excluded.updated_at WHERE automation_locks.lease_until < ?").bind(lockOwner,leaseUntil,started,started).run();
+  if(!lock.meta.changes)return {status:"another_run_active",discovered:0,drafts:0,missed:0};
   const claimed=await env.DB.prepare("INSERT OR IGNORE INTO automation_runs (id,run_key,status,started_at,metrics_json) VALUES (?,?,'running',?,'{}')").bind(id,runKey,started).run();
-  if(!claimed.meta.changes)return {status:"duplicate_tick",discovered:0,drafts:0,missed:0};
+  if(!claimed.meta.changes){await env.DB.prepare("DELETE FROM automation_locks WHERE id='default' AND owner_id=?").bind(lockOwner).run();return {status:"duplicate_tick",discovered:0,drafts:0,missed:0};}
   let discovered=0,drafts=0,missed=0,errors=0;
   try{
     if(settings.research_enabled&&settings.max_discoveries_per_tick>0){
@@ -142,5 +145,7 @@ export async function runRevenueAutomation(env:AutomationEnv):Promise<Record<str
     const done=nowIso();await env.DB.prepare("UPDATE automation_runs SET status='failed',completed_at=?,error_summary=? WHERE id=?")
       .bind(done,error instanceof Error?error.message.slice(0,300):"unknown error",id).run();
     throw error;
+  }finally{
+    await env.DB.prepare("DELETE FROM automation_locks WHERE id='default' AND owner_id=?").bind(lockOwner).run();
   }
 }
