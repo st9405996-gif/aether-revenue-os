@@ -160,13 +160,18 @@ async function researchAndDraft(env:AutomationEnv,p:ProspectRow,settings:{review
   const sender=chooseSender(env,countryCode);
   const detail={automated_research:{source_url:url.toString(),page_title:title,verified_facts:Array.isArray(data.verified_facts)?data.verified_facts.slice(0,8):[],company_summary:safeText(data.company_summary,1200),fit_reason:safeText(data.fit_reason,1200),unknowns:safeText(data.unknowns,1200),recommended_product:product,processed_ms:Date.now()-started}};
   await env.DB.batch([
-    env.DB.prepare("UPDATE prospecting_results SET status='researched',details_json=?,updated_at=? WHERE id=?").bind(JSON.stringify({existing:JSON.parse(p.details_json||"{}"),...detail}),now,p.id),
+    env.DB.prepare("UPDATE prospecting_results SET status='researched',details_json=?,updated_at=?,automation_processed_at=?,automation_next_attempt_at=NULL,automation_error=NULL WHERE id=?").bind(JSON.stringify({existing:JSON.parse(p.details_json||"{}"),...detail}),now,now,p.id),
     env.DB.prepare("INSERT INTO email_drafts (id,recipient_email,sender_email,subject,body_text,status,created_by,created_at,updated_at,source_prospect_id,draft_ready_at,review_deadline_at) VALUES (?,NULL,?,?,?,'draft',?,?,?,?,?,?)")
       .bind(crypto.randomUUID(),sender,subject,body+links,SYSTEM_ACTOR,now,now,p.id,now,deadline),
     env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,'automation.draft.prepared','prospect',?,?,?)")
       .bind(crypto.randomUUID(),SYSTEM_ACTOR,p.id,JSON.stringify({draft_only:true,product,review_deadline_at:deadline,recipient_address_missing:true}),now)
   ]);
   return "created";
+}
+async function deferProspect(env:AutomationEnv,prospectId:string,reason:string):Promise<void>{
+  const now=nowIso(),retryAt=new Date(Date.now()+60*60*1000).toISOString();
+  await env.DB.prepare("UPDATE prospecting_results SET automation_attempts=automation_attempts+1,automation_next_attempt_at=CASE WHEN automation_attempts+1>=3 THEN NULL ELSE ? END,automation_processed_at=CASE WHEN automation_attempts+1>=3 THEN ? ELSE NULL END,automation_error=CASE WHEN automation_attempts+1>=3 THEN ? ELSE ? END,updated_at=? WHERE id=?")
+    .bind(retryAt,now,"stopped_after_three_attempts:"+reason,"retry_scheduled:"+reason,now,prospectId).run();
 }
 export async function runRevenueAutomation(env:AutomationEnv):Promise<Record<string,number|string>>{
   const settings=await env.DB.prepare("SELECT research_enabled,drafting_enabled,max_discoveries_per_tick,max_drafts_per_tick,review_sla_hours FROM automation_settings WHERE id='default'").first<{research_enabled:number;drafting_enabled:number;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number}>();
@@ -201,10 +206,21 @@ export async function runRevenueAutomation(env:AutomationEnv):Promise<Record<str
       }
     }
     if(settings.drafting_enabled&&settings.max_drafts_per_tick>0){
-      const rows=await env.DB.prepare("SELECT id,company_name,website,domain,city,country,industry_query,details_json,created_at FROM prospecting_results WHERE status='discovered' ORDER BY created_at ASC LIMIT 10").all<ProspectRow>();
+      const rows=await env.DB.prepare("SELECT id,company_name,website,domain,city,country,industry_query,details_json,created_at FROM prospecting_results WHERE status='discovered' AND automation_processed_at IS NULL AND (automation_next_attempt_at IS NULL OR automation_next_attempt_at<=?) ORDER BY created_at ASC LIMIT 10").bind(nowIso()).all<ProspectRow>();
       for(const p of rows.results??[]){
         if(drafts+missed>=settings.max_drafts_per_tick)break;
-        try{const result=await researchAndDraft(env,p,settings);if(result==="created")drafts++;else if(result==="missed")missed++;}catch{errors++;}
+        try{
+          const result=await researchAndDraft(env,p,settings);
+          if(result==="created")drafts++;
+          else if(result==="missed"){
+            missed++;
+            const now=nowIso();
+            await env.DB.prepare("UPDATE prospecting_results SET automation_processed_at=?,automation_error='review_deadline_missed',updated_at=? WHERE id=?").bind(now,now,p.id).run();
+          }else await deferProspect(env,p.id,"insufficient_or_unavailable_evidence");
+        }catch{
+          errors++;
+          await deferProspect(env,p.id,"external_research_failure");
+        }
       }
     }
     const status=errors?(drafts||discovered?"partial":"failed"):"completed",done=nowIso(),metrics={discovered,drafts,missed,errors};
