@@ -101,6 +101,7 @@ export function AutomationWorkspace({role}:{role:Role}){
   return <section className="workspace-panel">
     <div className="section-head"><div><div className="eyebrow">PHASE A–D OPERATIONS</div><h2>Automation & Safety</h2></div><button className="secondary-button" onClick={()=>void load()} disabled={busy}>Refresh</button></div>
     {error&&<p className="error-message" role="alert">{error}</p>}{notice&&<p className="success-message" role="status">{notice}</p>}
+    {drafts.length>0&&<p className="error-message" role="alert"><b>Review required:</b> {drafts.length} automated draft(s) are waiting for human review. Nothing will be sent automatically.</p>}
     <section className="panel">
       <div className="section-head"><div><h3>Research & draft pipeline</h3><p className="muted-note">Runs on the existing five-minute Cron. Eligible market targets: {eligibleMarkets}. Discovery only uses cities explicitly configured in Markets & Locations; a positive daily target and at least one city are required.</p></div><span className="tag">Draft-only</span></div>
       <div className="workspace-form">
