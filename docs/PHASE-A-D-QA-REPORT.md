@@ -20,7 +20,7 @@ The CI workflow runs:
 3. Node contract tests.
 4. Wrangler D1 migrations against a fresh local database.
 
-Run `47246788771` passed on commit `0cbb0cb955c0f7ed43e7b77ec23f6f5ad5e5d139`. Run `47247448606` passed on commit `f9c12223a09b54ff3b724209db6f6f9ac7aaee84`. Subsequent commits added opt-in defaults and stricter IPv6 SSRF filtering; their CI result must be checked on the current PR head before merge.
+Run `47247761040` passed on current PR head `c494ec8c42721bb44e231c8e409e5af7dce67d59` (and run `47247709986` passed on the immediately preceding code/test head). This includes the opt-in defaults, stricter IPv6 SSRF filtering, dashboard build, both workspace type-checks, contract tests and fresh local D1 migration chain.
 
 ## Read-only production D1 preflight
 
