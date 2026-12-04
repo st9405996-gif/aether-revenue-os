@@ -39,9 +39,9 @@ async function resolvePublicHost(hostname:string):Promise<void>{
     url.searchParams.set("name",hostname);url.searchParams.set("type",type);
     const response=await fetch(url,{headers:{accept:"application/dns-json"},signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error("DNS verification failed");
-    const payload=await response.json() as {Status:number;Answer?:Array<{data:string}>};
+    const payload=await response.json() as {Status:number;Answer?:Array<{type:number;data:string}>};
     if(payload.Status!==0&&payload.Status!==3)throw new Error("DNS verification returned an error");
-    return (payload.Answer??[]).map(a=>a.data);
+    return (payload.Answer??[]).filter(a=>a.type===1||a.type===28).map(a=>a.data);
   };
   const [v4,v6]=await Promise.all([lookup("A"),lookup("AAAA")]);
   const addresses=[...v4,...v6];
