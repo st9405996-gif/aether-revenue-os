@@ -80,3 +80,15 @@ CREATE TABLE IF NOT EXISTS automation_locks (
 ALTER TABLE email_schedules ADD COLUMN mailbox_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_email_schedules_mailbox_created
   ON email_schedules(mailbox_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mailflare_webhook_events (
+  id TEXT PRIMARY KEY,
+  delivery_id TEXT NOT NULL UNIQUE,
+  event_type TEXT NOT NULL CHECK (event_type IN ('message.inbound','message.outbound','message.failed')),
+  payload_json TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  processed_at TEXT,
+  processing_status TEXT NOT NULL DEFAULT 'recorded' CHECK (processing_status IN ('recorded','processed','ignored','failed'))
+);
+CREATE INDEX IF NOT EXISTS idx_mailflare_webhook_events_received
+  ON mailflare_webhook_events(received_at DESC);
