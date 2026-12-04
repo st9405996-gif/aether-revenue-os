@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { verifyMailflareSignature } from "../workers/api/src/mailflare-webhook-security.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const automation = read("../workers/api/src/automation.ts");
@@ -59,6 +61,16 @@ test("webhook receiver requires a valid HMAC and deduplicates deliveries", () =>
   assert.match(api, /INSERT OR IGNORE INTO mailflare_webhook_events/);
   assert.match(api, /UPDATE email_schedules SET status/);
   assert.match(api, /UPDATE email_drafts SET status/);
+});
+
+test("Mailflare HMAC verifier accepts valid signatures and rejects tampering", async () => {
+  const secret = "test-webhook-secret";
+  const body = JSON.stringify({ type: "message.failed", data: { messageId: "msg_test" } });
+  const signature = createHmac("sha256", secret).update(body).digest("hex");
+  assert.equal(await verifyMailflareSignature(secret, body, signature), true);
+  assert.equal(await verifyMailflareSignature(secret, body + " ", signature), false);
+  assert.equal(await verifyMailflareSignature("wrong-secret", body, signature), false);
+  assert.equal(await verifyMailflareSignature(secret, body, "not-a-signature"), false);
 });
 
 test("public website research checks DNS and caps downloaded content", () => {
