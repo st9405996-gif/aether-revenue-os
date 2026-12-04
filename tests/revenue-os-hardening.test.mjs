@@ -42,6 +42,8 @@ test("suppression and audit controls are enforced", () => {
   assert.match(migration, /audit_logs_append_only_delete/);
   assert.match(api, /suppressedDomain/);
   assert.match(api, /suppression.unsubscribe.received/);
+  assert.match(api, /safeEmail\(sender\)/);
+  assert.match(api, /suppression_domains WHERE lower\(\?\)=lower\(domain\)/);
 });
 
 test("country-specific offices can share a domain without duplicating the same office", () => {
@@ -55,6 +57,8 @@ test("webhook receiver requires a valid HMAC and deduplicates deliveries", () =>
   assert.match(api, /MAILFLARE_WEBHOOK_SECRET/);
   assert.match(api, /crypto\.subtle\.sign/);
   assert.match(api, /INSERT OR IGNORE INTO mailflare_webhook_events/);
+  assert.match(api, /UPDATE email_schedules SET status/);
+  assert.match(api, /UPDATE email_drafts SET status/);
 });
 
 test("public website research checks DNS and caps downloaded content", () => {
