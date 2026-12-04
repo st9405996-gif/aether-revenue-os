@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 type Role = "owner" | "admin" | "operator" | "viewer";
-type Draft = {id:string;subject:string;body_text:string;sender_email:string|null;company_name:string|null;website:string|null;city:string|null;country:string|null;review_state:string;review_deadline_at:string|null};
+type Draft = {id:string;subject:string;body_text:string;sender_email:string|null;recipient_email:string|null;company_name:string|null;website:string|null;city:string|null;country:string|null;review_state:string;review_deadline_at:string|null};
 type Run = {id:string;status:string;started_at:string;completed_at:string|null;metrics_json:string;error_summary:string|null};
 type Settings = {research_enabled:number;drafting_enabled:number;max_discoveries_per_tick:number;max_drafts_per_tick:number;review_sla_hours:number};
 type Suppression = {id:string;email?:string;domain?:string;reason:string;created_at:string};
@@ -12,6 +12,7 @@ export function AutomationWorkspace({role}:{role:Role}){
   const [settings,setSettings]=useState<Settings>({research_enabled:1,drafting_enabled:1,max_discoveries_per_tick:1,max_drafts_per_tick:1,review_sla_hours:24});
   const [runs,setRuns]=useState<Run[]>([]);
   const [drafts,setDrafts]=useState<Draft[]>([]);
+  const [draftEdits,setDraftEdits]=useState<Record<string,{recipient_email:string;sender_email:string;subject:string;body_text:string}>>({});
   const [emails,setEmails]=useState<Suppression[]>([]);
   const [domains,setDomains]=useState<Suppression[]>([]);
   const [paused,setPaused]=useState(true);
@@ -50,6 +51,20 @@ export function AutomationWorkspace({role}:{role:Role}){
     finally{setBusy(false);}
   }
   useEffect(()=>{void load();},[role]);
+  function draftValue(d:Draft){return draftEdits[d.id]??{recipient_email:d.recipient_email??"",sender_email:d.sender_email??"",subject:d.subject,body_text:d.body_text};}
+  function updateDraft(id:string,key:"recipient_email"|"sender_email"|"subject"|"body_text",value:string){
+    setDraftEdits(v=>({...v,[id]:{...drafts.find(d=>d.id===id)?draftValue(drafts.find(d=>d.id===id)!):{recipient_email:"",sender_email:"",subject:"",body_text:""},[key]:value}}));
+  }
+  async function saveDraft(d:Draft){
+    const values=draftValue(d);setBusy(true);setError("");setNotice("");
+    try{
+      const response=await fetch("/api/email-drafts/"+encodeURIComponent(d.id),{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(values)});
+      const data=await response.json() as {error?:string};if(!response.ok)throw new Error(data.error||"Could not save draft.");
+      setDraftEdits(v=>{const next={...v};delete next[d.id];return next;});
+      setNotice("Draft updated. Verify the recipient address and evidence before requesting approval.");await load();
+    }catch(e){setError(e instanceof Error?e.message:"Could not save draft.");}
+    finally{setBusy(false);}
+  }
   async function saveSettings(){
     setBusy(true);setError("");setNotice("");
     try{
@@ -98,9 +113,13 @@ export function AutomationWorkspace({role}:{role:Role}){
       {drafts.length===0?<p className="empty-state">No automated drafts in the review queue yet.</p>:<div className="workspace-list">{drafts.map(d=><article className="panel workspace-row" key={d.id}>
         <div className="workspace-value"><small>Company</small><b>{d.company_name||"Unknown company"} · {d.city||""} {d.country||""}</b></div>
         <div className="workspace-value"><small>Review deadline</small><b>{d.review_deadline_at?new Date(d.review_deadline_at).toLocaleString():"Not set"} · {d.review_state}</b></div>
-        <p><b>{d.subject}</b></p><p className="workspace-copy">{d.body_text}</p>
+        <label className="field">Verified recipient email<input type="email" value={draftValue(d).recipient_email} placeholder="Enter only a published, verified company contact" onChange={e=>updateDraft(d.id,"recipient_email",e.target.value)}/></label>
+        <label className="field">Sender mailbox<input value={draftValue(d).sender_email} onChange={e=>updateDraft(d.id,"sender_email",e.target.value)}/></label>
+        <label className="field">Subject<input value={draftValue(d).subject} onChange={e=>updateDraft(d.id,"subject",e.target.value)}/></label>
+        <label className="field">Email body<textarea rows={8} value={draftValue(d).body_text} onChange={e=>updateDraft(d.id,"body_text",e.target.value)}/></label>
         {d.website&&<p><a href={d.website} target="_blank" rel="noreferrer">Company website / evidence source</a></p>}
-        <small>Draft only · recipient address requires human verification</small>
+        <div className="form-actions"><button className="primary-button" disabled={busy} onClick={()=>void saveDraft(d)}>Save reviewed draft</button></div>
+        <small>Draft only · verify recipient, sender, facts and wording before requesting approval</small>
       </article>)}</div>}
     </section>
     <section className="panel">
