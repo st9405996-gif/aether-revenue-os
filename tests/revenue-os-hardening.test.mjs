@@ -9,6 +9,7 @@ const automation = read("../workers/api/src/automation.ts");
 const api = read("../workers/api/src/index.ts");
 const migration = read("../migrations/0009_revenue_orchestration.sql");
 const wrangler = read("../workers/api/wrangler.jsonc");
+const webhookSecurity = read("../workers/api/src/mailflare-webhook-security.js");
 
 test("scheduled automation is draft-only and cannot call the Mailflare send API", () => {
   assert.match(automation, /recipient_email,sender_email,subject,body_text,status/);
