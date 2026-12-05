@@ -7,7 +7,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "vars": {
-    "MAILFLARE_SENDING_ENABLED": "false"
+    "MAILFLARE_SENDING_ENABLED": "false",
+    "CF_ACCESS_AUD": "d425505bd68a1ee26101a3348b65486faab6e97987b628d4c365f3b91e4ee4ee"
   },
   "assets": {
     "directory": "../../apps/dashboard/dist",
