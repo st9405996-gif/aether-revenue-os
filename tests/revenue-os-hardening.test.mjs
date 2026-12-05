@@ -16,7 +16,7 @@ const dashboard = read("../apps/dashboard/src/AutomationWorkspace.tsx");
 test("all Workers AI workflows use the supported centralized model", () => {
   assert.ok(api.includes('const WORKERS_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it";'));
   assert.equal(api.includes("@cf/meta/llama-3.1-8b-instruct"), false);
-  assert.equal(api.split("AI.run(WORKERS_AI_MODEL,").length - 1, 4);
+  assert.equal(api.split("AI.run(WORKERS_AI_MODEL,").length - 1, 5);
   assert.ok(api.includes("model: WORKERS_AI_MODEL"));
 });
 
