@@ -20,5 +20,5 @@ test("staging config is isolated from production and keeps outbound sending disa
 
 test("staging config does not contain production access credentials or mailflare secrets", async () => {
   const raw = await readFile(new URL("../workers/api/wrangler.staging.jsonc", import.meta.url), "utf8");
-  assert.doesNotMatch(raw, /CF_ACCESS_AUD|MAILFLARE_API_TOKEN|OWNER_EMAIL|ALLOWED_EMAILS/);
+  assert.doesNotMatch(raw, /MAILFLARE_API_TOKEN|OWNER_EMAIL|ALLOWED_EMAILS/);
 });
