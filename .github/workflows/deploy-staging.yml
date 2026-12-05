@@ -1,9 +1,6 @@
 name: Deploy Revenue OS Staging
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -15,6 +12,7 @@ concurrency:
 
 jobs:
   deploy-staging:
+    environment: staging
     name: Build and deploy isolated staging Worker
     runs-on: ubuntu-latest
     steps:
@@ -30,7 +28,15 @@ jobs:
         run: npm run build
       - name: Type-check workspaces
         run: npm run typecheck
+      - name: Verify dedicated staging token is configured
+        env:
+          CLOUDFLARE_STAGING_API_TOKEN: ${{ secrets.CLOUDFLARE_STAGING_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_STAGING_API_TOKEN" ]; then
+            echo "::error::Add CLOUDFLARE_STAGING_API_TOKEN to the GitHub staging environment before deployment."
+            exit 1
+          fi
       - name: Deploy staging Worker only
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STAGING_API_TOKEN }}
         run: npx --yes wrangler@4 deploy --config workers/api/wrangler.staging.jsonc
