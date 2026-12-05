@@ -1098,6 +1098,35 @@ app.post("/api/mailflare/test-email",async(c)=>{
   }
 });
 
+app.post("/api/mailflare/connection-check",async(c)=>{
+  const identity=c.get("identity");
+  if(identity.role!=="owner") return jsonError("Only the owner can run a Mailflare connection check.",403);
+  if(!c.env.MAILFLARE_BASE_URL||!c.env.MAILFLARE_API_TOKEN) return jsonError("Mailflare base URL or API token is not configured.",503);
+  let mailboxes:MailflareMailbox[]=[];
+  try{
+    if(c.env.MAILFLARE_MAILBOXES_JSON) mailboxes=parseMailflareMailboxes(c.env.MAILFLARE_MAILBOXES_JSON);
+    else if(c.env.MAILFLARE_MAILBOX_ID) mailboxes=[{id:c.env.MAILFLARE_MAILBOX_ID}];
+  }catch{return jsonError("Mailflare mailbox allowlist is invalid.",503);}
+  if(!mailboxes.length) return jsonError("No Mailflare mailbox is configured.",503);
+  let base:URL;
+  try{base=new URL(c.env.MAILFLARE_BASE_URL);if(base.protocol!=="https:")throw new Error("HTTPS required");}
+  catch{return jsonError("Mailflare base URL must be a valid HTTPS URL.",503);}
+  const results=await Promise.all(mailboxes.map(async mailbox=>{
+    try{
+      const url=new URL("/api/v1/messages",base);
+      url.searchParams.set("mailboxId",mailbox.id);
+      url.searchParams.set("direction","inbound");
+      url.searchParams.set("limit","1");
+      const response=await fetch(url,{headers:{Authorization:"Bearer "+c.env.MAILFLARE_API_TOKEN,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+      return {mailbox_id:mailbox.id,authenticated:response.ok,http_status:response.status};
+    }catch{return {mailbox_id:mailbox.id,authenticated:false,http_status:0};}
+  }));
+  const success=results.every(result=>result.authenticated);
+  const now=new Date().toISOString();
+  await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'mailflare.connection.checked','mailflare',NULL,?,?)")
+    .bind(crypto.randomUUID(),identity.email,JSON.stringify({mailboxes:results.map(({mailbox_id,authenticated,http_status})=>({mailbox_id,authenticated,http_status})),token_value_exposed:false}),now).run();
+  return c.json({authenticated:success,mailboxes:results,read_only:true,secret_exposed:false});
+});
 app.post("/api/mailflare/sync-inbound",async(c)=>{
   const identity=c.get("identity");
   if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can sync inbound messages.",403);
@@ -1285,6 +1314,19 @@ app.get("/api/followups/review-queue",async(c)=>{
   ).all();
   return c.json({reviews:rows.results??[],count:(rows.results??[]).length,automatic_sending:false,notice:"Due follow-ups are surfaced for human review only. No email is sent or scheduled by this queue."});
 });
+app.patch("/api/followups/review-queue/:id",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can update due follow-up reviews.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  if(!isRecord(body)||!validEnum(body.status,["reviewed","dismissed"])) return jsonError("Status must be reviewed or dismissed.",400);
+  const now=new Date().toISOString();
+  const result=await c.env.DB.prepare("UPDATE followup_review_queue SET status=?,updated_at=? WHERE id=? AND status='pending_review'")
+    .bind(body.status,now,c.req.param("id")).run();
+  if(!result.meta.changes) return jsonError("Pending follow-up review was not found.",404);
+  await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?,?,'followup_review_queue',?,?,?)")
+    .bind(crypto.randomUUID(),identity.email,"followup.review."+body.status,c.req.param("id"),JSON.stringify({outbound_action:"none"}),now).run();
+  return c.json({id:c.req.param("id"),status:body.status,automatic_sending:false});
+});
 app.get("/api/followups",async(c)=>{
   const rows=await c.env.DB.prepare("SELECT s.id,s.recipient_email,s.status,s.created_at,s.updated_at,COUNT(st.id) AS step_count FROM followup_sequences s LEFT JOIN followup_steps st ON st.sequence_id=s.id GROUP BY s.id ORDER BY s.created_at DESC LIMIT 100").all();
   return c.json({sequences:rows.results??[]});
@@ -1314,6 +1356,30 @@ app.post("/api/followups",async(c)=>{
   }
   await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'followup.sequence.created','followup_sequence',?,?,?)").bind(crypto.randomUUID(),identity.email,id,JSON.stringify({steps:steps.length,recipient:original.recipient_email}),now).run();
   return c.json({id,status:"active",steps:steps.length,automatic_sending:false,notice:"Sequence created. Each step is individually approved; scheduling remains a separate owner action."},201);
+});
+app.post("/api/followups/steps/:stepId/schedule-review",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can schedule follow-up review reminders.",403);
+  const body=await c.req.json<unknown>().catch(()=>null);
+  const scheduledAt=isRecord(body)&&typeof body.scheduled_at==="string"?new Date(body.scheduled_at):null;
+  if(!scheduledAt||!Number.isFinite(scheduledAt.getTime())||scheduledAt.getTime()<Date.now()) return jsonError("Provide a valid current or future scheduled_at timestamp.",400);
+  const step=await c.env.DB.prepare(
+    "SELECT st.id,st.status,seq.id AS sequence_id,seq.status AS sequence_status,seq.recipient_email FROM followup_steps st JOIN followup_sequences seq ON seq.id=st.sequence_id WHERE st.id=?"
+  ).bind(c.req.param("stepId")).first<{id:string;status:string;sequence_id:string;sequence_status:string;recipient_email:string}>();
+  if(!step||step.status!=="approved"||step.sequence_status!=="active") return jsonError("Only an approved step in an active sequence can be scheduled for human review.",409);
+  const email=step.recipient_email.toLowerCase(),domain=email.split("@").pop()??"";
+  const [emailSuppressed,domainSuppressed]=await Promise.all([
+    c.env.DB.prepare("SELECT id FROM suppression_list WHERE email=? COLLATE NOCASE LIMIT 1").bind(email).first(),
+    c.env.DB.prepare("SELECT id FROM suppression_domains WHERE lower(?)=lower(domain) OR lower(?) LIKE '%.' || lower(domain) LIMIT 1").bind(domain,domain).first()
+  ]);
+  if(emailSuppressed||domainSuppressed) return jsonError("Recipient or domain is suppressed; scheduling is blocked.",403);
+  const now=new Date().toISOString();
+  const result=await c.env.DB.prepare("UPDATE followup_steps SET status='scheduled',scheduled_at=?,updated_at=? WHERE id=? AND status='approved'")
+    .bind(scheduledAt.toISOString(),now,step.id).run();
+  if(!result.meta.changes) return jsonError("Follow-up step changed before it could be scheduled.",409);
+  await c.env.DB.prepare("INSERT INTO audit_logs (id,actor_email,action,target_type,target_id,details_json,created_at) VALUES (?,?, 'followup.review_reminder.scheduled','followup_step',?,?,?)")
+    .bind(crypto.randomUUID(),identity.email,step.id,JSON.stringify({scheduled_at:scheduledAt.toISOString(),outbound_action:"none"}),now).run();
+  return c.json({id:step.id,status:"scheduled",scheduled_at:scheduledAt.toISOString(),automatic_sending:false});
 });
 app.post("/api/followups/:id/replied",async(c)=>{
   const identity=c.get("identity");
