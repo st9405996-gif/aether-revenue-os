@@ -6,7 +6,8 @@ test("staging config is isolated from production and keeps outbound sending disa
   const raw = await readFile(new URL("../workers/api/wrangler.staging.jsonc", import.meta.url), "utf8");
   const config = JSON.parse(raw);
   assert.equal(config.name, "aether-revenue-os-staging");
-  assert.equal(config.workers_dev, true);
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
   assert.equal(config.vars.MAILFLARE_SENDING_ENABLED, "false");
   assert.equal(config.d1_databases.length, 1);
   assert.equal(config.d1_databases[0].database_name, "aether-revenue-os-staging");
