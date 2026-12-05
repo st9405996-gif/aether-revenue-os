@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { jwtVerify, createRemoteJWKSet } from "jose";
 import { runRevenueAutomation } from "./automation";
+import { collectDueFollowupReviews } from "./followup-review";
 import { verifyMailflareSignature } from "./mailflare-webhook-security.js";
 import { normalizeWorkersAiResponse } from "./ai-response.js";
 
@@ -1276,6 +1277,14 @@ app.get("/api/prospecting/:id/decision-makers",async(c)=>{
   const rows=await c.env.DB.prepare("SELECT id,full_name,job_title,source_url,evidence_text,confidence,created_at FROM prospect_decision_makers WHERE prospect_id=? ORDER BY created_at DESC").bind(c.req.param("id")).all();
   return c.json({decision_makers:rows.results??[],note:"Public-source names only. No contact email is inferred or guessed."});
 });
+app.get("/api/followups/review-queue",async(c)=>{
+  const identity=c.get("identity");
+  if(!privilegedRoles.includes(identity.role)) return jsonError("Only owners and admins can view due follow-up reviews.",403);
+  const rows=await c.env.DB.prepare(
+    "SELECT q.id,q.followup_step_id,q.sequence_id,q.email_draft_id,q.recipient_email,q.due_at,q.status,d.subject,d.body_text FROM followup_review_queue q JOIN email_drafts d ON d.id=q.email_draft_id WHERE q.status='pending_review' ORDER BY q.due_at ASC LIMIT 100"
+  ).all();
+  return c.json({reviews:rows.results??[],count:(rows.results??[]).length,automatic_sending:false,notice:"Due follow-ups are surfaced for human review only. No email is sent or scheduled by this queue."});
+});
 app.get("/api/followups",async(c)=>{
   const rows=await c.env.DB.prepare("SELECT s.id,s.recipient_email,s.status,s.created_at,s.updated_at,COUNT(st.id) AS step_count FROM followup_sequences s LEFT JOIN followup_steps st ON st.sequence_id=s.id GROUP BY s.id ORDER BY s.created_at DESC LIMIT 100").all();
   return c.json({sequences:rows.results??[]});
@@ -1483,7 +1492,7 @@ app.onError((error, c) => {
 export default {
   fetch: app.fetch,
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    const jobs: Promise<unknown>[] = [runRevenueAutomation(env).catch(error => console.error("Scheduled revenue automation failed", error instanceof Error ? error.message : "unknown"))];
+    const jobs: Promise<unknown>[] = [runRevenueAutomation(env).catch(error => console.error("Scheduled revenue automation failed", error instanceof Error ? error.message : "unknown")), collectDueFollowupReviews(env.DB).catch(error => console.error("Scheduled follow-up review collection failed", error instanceof Error ? error.message : "unknown"))];
     if(env.MAILFLARE_BASE_URL&&env.MAILFLARE_API_TOKEN&&(env.MAILFLARE_MAILBOXES_JSON||env.MAILFLARE_MAILBOX_ID)) jobs.push(syncMailflareInbound(env).catch(error => console.error("Scheduled Mailflare inbound sync failed", error instanceof Error ? error.message : "unknown")));
     ctx.waitUntil(Promise.allSettled(jobs));
   }
