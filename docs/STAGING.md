@@ -7,37 +7,39 @@ This config deploys the same Worker source and dashboard assets to an isolated s
 - Worker name: `aether-revenue-os-staging`
 - D1: `aether-revenue-os-staging` (never production D1)
 - `workers_dev=false` and `preview_urls=false`: no public workers.dev or preview hostname
+- Protected hostname: `staging.revenue.aethertrade.cloud`
+- Dedicated Cloudflare Access application with an owner-only allow policy
 - `MAILFLARE_SENDING_ENABLED=false`
-- No Mailflare API token, owner allowlist, or Cloudflare Access audience is stored in this file.
-- API routes fail closed until a staging-specific Cloudflare Access application and secrets are configured.
-- Do not bind production secrets or production D1 to staging.
+- Staging research and drafting settings remain disabled; global sending pause remains ON.
+- No Mailflare API token or webhook secret is copied from production.
 
-## Deploy prerequisites
+## Staging D1
 
-Before deploying, create a dedicated staging hostname and a separate Cloudflare Access self-hosted application that allows only the owner. Attach the staging Worker to that protected hostname using a Worker route/custom domain. Do not use a workers.dev URL for staging.
+Migrations `0001` through `0010` have been applied and verified in the isolated staging D1 database. Do not run migrations against production from this workflow.
 
-The current account has an Access application for `revenue.aethertrade.cloud`; do not reuse its audience or policy for staging. Staging needs its own application, audience, and owner-only policy.
+## Deployment permission
 
-## Deploy (after staging Access is configured)
+The existing GitHub `CLOUDFLARE_API_TOKEN` is scoped to the production Worker and cannot deploy the staging Worker. Do not broaden or reuse that token.
 
-From the repository root:
+Create a separate Cloudflare API token for staging deployment with the minimum required `Workers Scripts Write` permission for the account. This permission is account-scoped, so keep the token dedicated to this workflow and do not use it elsewhere.
 
-```sh
-npm install
-npm run build
-npx wrangler@4 d1 migrations apply aether-revenue-os-staging --remote --config workers/api/wrangler.staging.jsonc
-npx wrangler@4 deploy --config workers/api/wrangler.staging.jsonc
-```
+Then add it in GitHub:
 
-Configure staging-only secrets with Wrangler secrets after creating the dedicated Access application:
+1. Open repository Settings → Environments → create/select `staging`.
+2. Add an environment secret named `CLOUDFLARE_STAGING_API_TOKEN`.
+3. Open Actions → Deploy Revenue OS Staging → Run workflow, selecting `main`.
 
+The workflow only builds and deploys `workers/api/wrangler.staging.jsonc`; it does not run D1 migrations or deploy production.
+
+## Staging-only secrets
+
+Already configured on the staging Worker:
 - `CF_ACCESS_TEAM_DOMAIN`
-- `CF_ACCESS_AUD`
-- `ALLOWED_EMAILS`
 - `OWNER_EMAIL`
+- `ALLOWED_EMAILS`
 
-Do not configure `MAILFLARE_API_TOKEN` for staging unless using a dedicated test mailbox and test-only Mailflare tenant. Outbound sending must remain disabled.
+The dedicated Access audience is configured as a non-secret staging Worker variable. Do not add production Mailflare tokens or webhook secrets.
 
 ## Smoke test
 
-After the protected staging hostname is configured, request its `/health` route and verify unauthenticated `/api/me` returns 401. Then test authenticated API routes with the staging Access session. Do not test using a public workers.dev URL.
+After deployment, verify the protected staging hostname requires Cloudflare Access, then test authenticated `/health`, `/api/me`, and synthetic-only workflows. Do not use a public workers.dev URL.
