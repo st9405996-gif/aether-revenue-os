@@ -6,7 +6,10 @@ test("staging config is isolated from production and keeps outbound sending disa
   const raw = await readFile(new URL("../workers/api/wrangler.staging.jsonc", import.meta.url), "utf8");
   const config = JSON.parse(raw);
   assert.equal(config.name, "aether-revenue-os-staging");
-  assert.equal(config.workers_dev, true);
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
+  assert.equal(config.vars.CF_ACCESS_AUD, "d425505bd68a1ee26101a3348b65486faab6e97987b628d4c365f3b91e4ee4ee");
+  assert.deepEqual(config.routes, [{ pattern: "staging.revenue.aethertrade.cloud/*", zone_name: "aethertrade.cloud" }]);
   assert.equal(config.vars.MAILFLARE_SENDING_ENABLED, "false");
   assert.equal(config.d1_databases.length, 1);
   assert.equal(config.d1_databases[0].database_name, "aether-revenue-os-staging");
@@ -17,5 +20,5 @@ test("staging config is isolated from production and keeps outbound sending disa
 
 test("staging config does not contain production access credentials or mailflare secrets", async () => {
   const raw = await readFile(new URL("../workers/api/wrangler.staging.jsonc", import.meta.url), "utf8");
-  assert.doesNotMatch(raw, /CF_ACCESS_AUD|MAILFLARE_API_TOKEN|OWNER_EMAIL|ALLOWED_EMAILS/);
+  assert.doesNotMatch(raw, /MAILFLARE_API_TOKEN|OWNER_EMAIL|ALLOWED_EMAILS/);
 });

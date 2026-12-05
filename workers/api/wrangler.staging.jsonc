@@ -4,10 +4,14 @@
   "account_id": "a8f0503b3aff51f9ff504d1c42cdda5f",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-02",
-  "workers_dev": true,
+  "workers_dev": false,
   "preview_urls": false,
+  "routes": [
+    { "pattern": "staging.revenue.aethertrade.cloud/*", "zone_name": "aethertrade.cloud" }
+  ],
   "vars": {
-    "MAILFLARE_SENDING_ENABLED": "false"
+    "MAILFLARE_SENDING_ENABLED": "false",
+    "CF_ACCESS_AUD": "d425505bd68a1ee26101a3348b65486faab6e97987b628d4c365f3b91e4ee4ee"
   },
   "assets": {
     "directory": "../../apps/dashboard/dist",
