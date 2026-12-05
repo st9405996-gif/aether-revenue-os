@@ -1,12 +1,8 @@
-type UnknownRecord = Record<string, unknown>;
-
-function asRecord(value: unknown): UnknownRecord | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as UnknownRecord
-    : null;
+function asRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 
-function textFromContent(value: unknown, depth = 0): string {
+function textFromContent(value, depth = 0) {
   if (depth > 5 || value == null) return "";
   if (typeof value === "string") return value.trim();
   if (Array.isArray(value)) {
@@ -27,7 +23,7 @@ function textFromContent(value: unknown, depth = 0): string {
 }
 
 /** Normalize Workers AI chat and text-generation response envelopes without stringifying objects. */
-export function normalizeWorkersAiResponse(value: unknown): { text: string; finishReason: string | null } {
+export function normalizeWorkersAiResponse(value) {
   const root = asRecord(value);
   if (!root) return { text: textFromContent(value), finishReason: null };
 
@@ -48,7 +44,6 @@ export function normalizeWorkersAiResponse(value: unknown): { text: string; fini
   const direct = textFromContent(root.response ?? root.output_text ?? root.generated_text ?? root.text ?? root.content);
   if (direct) return { text: direct, finishReason: typeof root.finish_reason === "string" ? root.finish_reason : null };
 
-  // Some wrappers place the chat-completion envelope under response.
   const nested = asRecord(root.response);
   if (nested) return normalizeWorkersAiResponse(nested);
   return { text: "", finishReason: null };
