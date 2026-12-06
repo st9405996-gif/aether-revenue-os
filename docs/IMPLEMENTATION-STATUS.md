@@ -1,8 +1,8 @@
 # AETHER Revenue OS — Implementation Status
 
-**Reviewed:** 2026-12-03  
+**Reviewed:** 2026-12-07  
 **Reference:** AETHER Revenue OS PRD v1.0  
-**Status:** Core workflow and two-product email strategy code merged; CI passed for PR #14. Production deployment, dashboard runtime checks and Mailflare credential/runtime configuration remain pending. Not yet initial-release ready.
+**Status:** Core workflow, AI Studio and synthetic-only Sales Evaluation Strategist merged. Main-branch CI passed for release commit `363e712c6327cf47638a92384500e287de5ead46`. This release trigger deploys the new strategist to the private production Worker; live runtime verification remains a separate release gate. Mailflare sending remains disabled.
 
 ## Verified infrastructure
 
@@ -33,6 +33,14 @@
 | Approvals / audit | Approval request and approve/reject review with audit events | External action execution is intentionally not enabled; concurrency/idempotency hardening and complete audit coverage |
 | Integrations | Mailflare contract documented; existing AI Worker source inspected read-only | Runtime auth verification and server-side adapters; verify credentials without exposing secret values |
 | Settings | Static operational notes and Markets & Locations settings | Integration controls, user/role management, security configuration UI |
+
+## AETHER Sales Evaluation Strategist (PR #31 merged)
+
+- Original AETHER skill adapted after comparing evidence-first GTM, B2B outreach, account research and demo-strategy repositories; see `.agents/skills/aether-sales-strategist/SKILL.md` and `docs/sales-strategy/ADAPTATION-RESEARCH.md`.
+- Versioned product catalogue at `docs/sales-strategy/product-catalog.json`; six fictional profiles cover product fit, multi-product fit, custom-workflow discovery, insufficient evidence and no-fit.
+- AI Studio includes a synthetic-only evaluation mode. The API accepts only a built-in synthetic profile ID for this task and does not accept arbitrary real-company context.
+- This mode does not run live prospect research, discover contacts, generate unsolicited outreach, send email or publish content.
+- Production deploy must preserve `MAILFLARE_SENDING_ENABLED=false`, global sending pause, existing D1 data and automation settings. No D1 migration is part of this release.
 
 ## Prospecting and scheduling (merged; runtime configuration pending)\n- PR #13 merged OpenStreetMap discovery, homepage research with Workers AI, source-backed CRM import and approved email scheduling controls.\n- PR #14 merged the initial sales focus on Shipment Follow-Up and Document Intelligence, product/employee-size targeting preferences, product matching instructions and an editable AI email strategy flow with both limited demo links.\n- Migrations 0005 and 0006 were applied and verified in the dedicated D1.\n- OpenStreetMap coverage is incomplete; no Google Search or Maps provider is connected.\n- Mailflare adapter submits an individually approved draft with `scheduledAt` only when the dedicated credentials and explicit enable flag are configured. No automatic sends occur while disabled.\n- See `docs/PROSPECTING-AND-SCHEDULING.md`.\n\n## Existing integration findings
 
