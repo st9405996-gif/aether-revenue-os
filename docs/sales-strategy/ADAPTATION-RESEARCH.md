@@ -61,6 +61,6 @@ The product catalogue is separate from the skill instructions. A new product can
 
 ## Runtime status
 
-This PR adds the skill specification, catalogue, rubric, synthetic examples, and contract tests. It does not activate real-company prospecting, contact discovery, unsolicited messaging, automated research, email sending, or production deployment. The existing production controls remain unchanged.
+This PR adds the skill specification, versioned catalogue, rubric, six synthetic examples, contract tests, and a synthetic-only AI Studio task backed by a server-side fixture allowlist. The Worker does not accept arbitrary company context for this task: it resolves a profile ID against the checked-in fictional fixtures and sends only that fixture plus the catalogue to Workers AI. It does not activate real-company prospecting, contact discovery, unsolicited messaging, automated research, email sending, or publishing. Production controls remain unchanged.
 
-The skill is not yet called by the dashboard/Worker runtime. A separate, isolated synthetic-evaluation endpoint/UI integration is required before it can be exercised inside the app. Do not describe this documentation-only PR as an activated production agent.
+The synthetic evaluator is integrated in source but still requires CI to pass and a separately authorized production deployment before it is available on the live dashboard. No production deployment was triggered by this PR.
