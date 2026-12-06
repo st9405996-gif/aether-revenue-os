@@ -139,22 +139,17 @@ A demo is relevant only when its workflow matches the supported pain hypothesis.
 
 ## Required output
 
-Return a structured internal evaluation with:
+Return a compact internal evaluation in Markdown, targeting no more than 650 words. Use exactly these sections:
 
-1. `decision`: one of the five outcomes above.
-2. `business_model`: concise description and confidence label.
-3. `operating_workflow_map`: workflow, evidence status, source, and unknowns.
-4. `evidence_ledger`: verified/reported/inferred/hypothesis/unknown/contradicted items.
-5. `problem_hypotheses`: up to three, ranked, each with supporting evidence and disconfirming evidence.
-6. `solution_matches`: catalogue item, matched workflow, capability evidence, limitations, and fit rationale.
-7. `custom_solution_gap`: only when applicable; describe the gap without promising delivery.
-8. `demo_recommendation`: zero, one, or multiple links only when each is justified by a distinct matched workflow.
-9. `discovery_questions`: up to five neutral questions; prioritize the biggest uncertainty.
-10. `risks_and_claims_to_avoid`: explicit.
-11. `next_step`: one recommendation and why.
-12. `quality_check`: evidence completeness, capability truth, fit logic, and unresolved assumptions.
+1. **Decision** — one of the five allowed outcomes, with a short evidence-based reason and confidence label.
+2. **Business model** — concise description; explicitly identify what is known versus unknown.
+3. **Workflow map** — only relevant workflows, each labelled verified, inferred, unknown, or not applicable.
+4. **Evidence ledger** — separate verified/reported facts, inferences, hypotheses, unknowns, and contradictions. Keep each item short and traceable to its supplied source.
+5. **Problem hypotheses** — no more than two, each with supporting evidence, disconfirming evidence, and one neutral validation question.
+6. **Product fit and limitations** — selected catalogue item(s), matched workflow, documented capability, implementation status, limitations, and relevant demo link only when justified.
+7. **Next step and claims to avoid** — one cautious next step, key unknowns, and explicit unsupported claims to avoid.
 
-Do not generate cold emails, unsolicited messages, contact lists, or send instructions. If an inbound/customer conversation needs a written response, keep it as an internal outline for a human owner to review; do not send it.
+Do not add empty sections. Do not repeat the same evidence in multiple sections. Prefer concise bullets over long prose. Do not generate cold emails, unsolicited messages, contact lists, or send instructions. For synthetic tests, state clearly that the profile is fictional and that validation would be required before any real-world conclusion.
 
 ## Quality gate
 
