@@ -24,6 +24,8 @@ test("runtime accepts only a built-in synthetic fixture id for this task", () =>
 test("runtime passes the versioned product catalogue to the model", () => {
   assert.match(api, /product_catalogue: salesStrategyCatalog/);
   assert.match(api, /productCatalog|salesStrategyCatalog/);
+  assert.match(api, /disconfirming evidence/);
+  assert.match(api, /single_product, multiple_products, custom_solution_discovery/);
 });
 
 test("synthetic mode has no prospecting, outreach, or send action", () => {
