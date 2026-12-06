@@ -1,12 +1,13 @@
 import { useState } from "react";
 
-type Task = "research_summary" | "lead_fit" | "email_draft" | "reply_classification" | "social_draft";
+type Task = "research_summary" | "lead_fit" | "email_draft" | "reply_classification" | "social_draft" | "sales_strategy_eval";
 const tasks: { value: Task; label: string }[] = [
   { value: "research_summary", label: "Company research summary" },
   { value: "lead_fit", label: "AETHER lead-fit assessment" },
   { value: "email_draft", label: "Personalized email draft" },
   { value: "reply_classification", label: "Classify a reply" },
-  { value: "social_draft", label: "Social post draft" }
+  { value: "social_draft", label: "Social post draft" },
+  { value: "sales_strategy_eval", label: "Sales Strategist (synthetic test only)" }
 ];
 
 const sectors = [
@@ -83,6 +84,7 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
   const [companyName, setCompanyName] = useState("");
   const [website, setWebsite] = useState("");
   const [context, setContext] = useState("");
+  const [syntheticProfileId, setSyntheticProfileId] = useState("SYNTH-FWD-001");
   const [output, setOutput] = useState("");
   const [outputWarning, setOutputWarning] = useState("");
   const [error, setError] = useState("");
@@ -91,15 +93,17 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
 
   async function run() {
     setBusy(true); setError(""); setOutput(""); setOutputWarning("");
-    const businessContext = [
-      "USER-SELECTED COMPANY PROFILE",
-      `Company: ${companyName.trim() || "Not provided"}`,
-      `Website: ${website.trim() || "Not provided"}`,
-      `Sector selected by user: ${sector}`,
-      `Target market selected by user: ${market}`,
-      "Company information supplied for analysis (unverified until checked):",
-      context.trim()
-    ].join("\n");
+    const businessContext = task === "sales_strategy_eval"
+      ? `SYNTHETIC_TEST_PROFILE_ID: ${syntheticProfileId}`
+      : [
+          "USER-SELECTED COMPANY PROFILE",
+          `Company: ${companyName.trim() || "Not provided"}`,
+          `Website: ${website.trim() || "Not provided"}`,
+          `Sector selected by user: ${sector}`,
+          `Target market selected by user: ${market}`,
+          "Company information supplied for analysis (unverified until checked):",
+          context.trim()
+        ].join("\\n");
     try {
       const response = await fetch("/api/ai/draft", {
         method: "POST", credentials: "same-origin",
@@ -133,14 +137,26 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
     <p className="muted-note">The AI now has AETHER-TRADE's product positioning, target sectors, buyer roles, fit signals and claim restrictions built into its instructions. It can analyze information you provide; live web discovery and automatic company sourcing are not connected yet.</p>
     {error && <p className="error-message" role="alert">{error}</p>}
     <label className="field">AI task<select value={task} onChange={(e) => setTask(e.target.value as Task)} disabled={!canUse || busy}>{tasks.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-    <div className="grid">
-      <label className="field">Target sector<select value={sector} onChange={(e) => setSector(e.target.value)} disabled={!canUse || busy}>{sectors.map((item) => <option key={item}>{item}</option>)}</select></label>
-      <label className="field">Target market<select value={market} onChange={(e) => setMarket(e.target.value)} disabled={!canUse || busy}>{markets.map((item) => <option key={item}>{item}</option>)}</select></label>
-    </div>
-    <label className="field">Company name<input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Company to assess…" disabled={!canUse || busy}/></label>
-    <label className="field">Company website<input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" disabled={!canUse || busy}/></label>
-    <label className="field">Company information / public research<textarea rows={8} maxLength={6000} value={context} onChange={(e) => setContext(e.target.value)} placeholder="Paste company About page, services, locations, shipment/trade clues, job titles, or public company information. The AI will distinguish evidence from assumptions…" disabled={!canUse || busy}/></label>
-    <div className="form-actions"><span className="muted-note">{context.length}/6000 characters · No external search</span><button className="primary-button" onClick={() => void run()} disabled={!canUse || busy || (!context.trim() && !companyName.trim() && !website.trim())}>{busy ? "Working…" : "Analyze with AETHER context"}</button></div>
+    {task === "sales_strategy_eval" ? <>
+      <p className="muted-note">Synthetic-only evaluation. The API loads a built-in fictional profile and ignores real-company fields. No prospect research, contact discovery, outreach, or sending occurs.</p>
+      <label className="field">Fictional test profile<select value={syntheticProfileId} onChange={(e) => setSyntheticProfileId(e.target.value)} disabled={!canUse || busy}>
+        <option value="SYNTH-FWD-001">Freight forwarder · shipment follow-up workflow</option>
+        <option value="SYNTH-IMP-002">Importer · trade-document review workflow</option>
+        <option value="SYNTH-3PL-003">3PL · two independently evidenced workflows</option>
+        <option value="SYNTH-DOM-004">Domestic retailer · no fit</option>
+        <option value="SYNTH-MFG-005">Exporter · insufficient evidence</option>
+        <option value="SYNTH-CUST-006">Customs broker · custom workflow discovery</option>
+      </select></label>
+    </> : <>
+      <div className="grid">
+        <label className="field">Target sector<select value={sector} onChange={(e) => setSector(e.target.value)} disabled={!canUse || busy}>{sectors.map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="field">Target market<select value={market} onChange={(e) => setMarket(e.target.value)} disabled={!canUse || busy}>{markets.map((item) => <option key={item}>{item}</option>)}</select></label>
+      </div>
+      <label className="field">Company name<input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Company to assess…" disabled={!canUse || busy}/></label>
+      <label className="field">Company website<input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" disabled={!canUse || busy}/></label>
+      <label className="field">Company information / public research<textarea rows={8} maxLength={6000} value={context} onChange={(e) => setContext(e.target.value)} placeholder="Paste company About page, services, locations, shipment/trade clues, job titles, or public company information. The AI will distinguish evidence from assumptions…" disabled={!canUse || busy}/></label>
+    </>}
+    <div className="form-actions"><span className="muted-note">{task === "sales_strategy_eval" ? "Built-in synthetic fixture · No external search" : `${context.length}/6000 characters · No external search`}</span><button className="primary-button" onClick={() => void run()} disabled={!canUse || busy || (task !== "sales_strategy_eval" && !context.trim() && !companyName.trim() && !website.trim())}>{busy ? "Working…" : task === "sales_strategy_eval" ? "Evaluate synthetic profile" : "Analyze with AETHER context"}</button></div>
     {output && <section className="panel roadmap"><div className="eyebrow">AI OUTPUT · REVIEW BEFORE USE</div>{outputWarning && <p className="error-message" role="alert">{outputWarning}</p>}<div className="ai-output"><MarkdownOutput value={output} /></div><div className="form-actions"><button className="secondary-button" onClick={() => void navigator.clipboard.writeText(output)}>Copy output</button>{(task === "research_summary" || task === "lead_fit") && <button className="primary-button" disabled={busy || !!outputWarning} onClick={() => void saveResearch()}>Save research report</button>}</div>{saved && <p className="success-message" role="status">{saved}</p>}</section>}
     {!canUse && <p className="muted-note">AI drafting is available to owner, admin and operator roles.</p>}
   </section>;
