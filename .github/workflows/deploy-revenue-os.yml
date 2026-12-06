@@ -15,7 +15,6 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[deploy-prod]')
     name: Build and deploy private Revenue OS
     runs-on: ubuntu-latest
     steps:
