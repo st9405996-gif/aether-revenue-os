@@ -103,7 +103,7 @@ export function AiStudio({ canUse }: { canUse: boolean }) {
           `Target market selected by user: ${market}`,
           "Company information supplied for analysis (unverified until checked):",
           context.trim()
-        ].join("\\n");
+        ].join("\n");
     try {
       const response = await fetch("/api/ai/draft", {
         method: "POST", credentials: "same-origin",
