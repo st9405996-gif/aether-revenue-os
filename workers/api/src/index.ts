@@ -878,7 +878,7 @@ app.post("/api/ai/draft", async (c) => {
   const task = body.task as AiTask;
   let userContext = String(body.context);
   if (task === "sales_strategy_eval") {
-    const match = /^SYNTHETIC_TEST_PROFILE_ID:\\s*(SYNTH-[A-Z0-9-]+)$/.exec(userContext.trim());
+    const match = /^SYNTHETIC_TEST_PROFILE_ID:\s*(SYNTH-[A-Z0-9-]+)$/.exec(userContext.trim());
     const profile = match ? syntheticSalesProfiles.profiles.find((item) => item.id === match[1]) : undefined;
     if (!profile || profile.synthetic !== true) return jsonError("Select one of the built-in synthetic test profiles. Real-company inputs are not accepted in this test mode.", 400);
     userContext = JSON.stringify({ synthetic_test_profile: profile, product_catalogue: salesStrategyCatalog });
