@@ -1,0 +1,96 @@
+{
+  "catalog_version": 1,
+  "last_reviewed": "2026-12-07",
+  "items": [
+    {
+      "id": "shipment_follow_up",
+      "name": "Shipment Follow-Up",
+      "type": "product",
+      "positioning": "Workflow automation for shipment updates and repetitive status follow-ups.",
+      "capabilities": [
+        "Support shipment-status follow-up workflows",
+        "Organize repetitive shipment update tasks",
+        "Support human review and operational handoffs"
+      ],
+      "problems_it_may_address": [
+        "Repeated manual status follow-ups",
+        "Scattered shipment update coordination"
+      ],
+      "ideal_workflows": [
+        "Freight forwarding operations",
+        "NVOCC and cargo-agent shipment coordination",
+        "Importer/exporter shipment visibility workflows"
+      ],
+      "limitations": [
+        "Do not claim live carrier integrations unless separately verified",
+        "Do not claim real-time tracking data access unless separately verified",
+        "Do not claim guaranteed delivery updates or quantified time savings",
+        "Interactive demo is a limited preview, not full product access"
+      ],
+      "implementation_status": "limited_interactive_preview",
+      "demo_url": "https://aethertrade.cloud/shipment-follow-up#interactive-demo",
+      "match_rule": "Recommend only when supplied evidence supports a shipment-status coordination or repetitive follow-up workflow."
+    },
+    {
+      "id": "document_intelligence",
+      "name": "Document Intelligence",
+      "type": "product",
+      "positioning": "Trade-document intake and review workflow support, including commercial-invoice and packing-list consistency concepts.",
+      "capabilities": [
+        "Support trade-document intake and review workflows",
+        "Support commercial-invoice and packing-list consistency review concepts",
+        "Support bill-of-lading workflow design and handoffs"
+      ],
+      "problems_it_may_address": [
+        "Repeated trade-document collection and intake",
+        "Invoice and packing-list consistency review",
+        "Document handoff and review coordination"
+      ],
+      "ideal_workflows": [
+        "Freight forwarder documentation desks",
+        "Customs-broker document preparation workflows",
+        "Importer/exporter trade-document operations",
+        "NVOCC and shipping-agency documentation workflows"
+      ],
+      "limitations": [
+        "Do not claim production OCR unless separately verified",
+        "Do not claim customs clearance or government-system integration",
+        "Do not claim guaranteed compliance or error-free document processing",
+        "Interactive demo is a limited preview, not full product access"
+      ],
+      "implementation_status": "limited_interactive_preview",
+      "demo_url": "https://aethertrade.cloud/document-intake",
+      "match_rule": "Recommend only when supplied evidence supports recurring trade-document intake, review, or invoice/packing-list consistency work."
+    },
+    {
+      "id": "custom_workflow_discovery",
+      "name": "Custom Workflow Discovery",
+      "type": "service_discovery",
+      "positioning": "A discovery path for a specific trade-operations workflow that is not adequately covered by the current product catalogue.",
+      "capabilities": [
+        "Map the customer's stated workflow and handoffs",
+        "Document requirements, constraints, and human approval points",
+        "Assess potential AI-agent or workflow-automation fit",
+        "Prepare a proposed scope for human review"
+      ],
+      "problems_it_may_address": [
+        "A clearly evidenced workflow gap outside current product scope"
+      ],
+      "ideal_workflows": [
+        "Inquiry triage",
+        "Specialized operations handoffs",
+        "ERP/TMS/CRM integration planning",
+        "Other repeatable trade-operations workflows after discovery"
+      ],
+      "limitations": [
+        "This is a discovery path, not a promise of implementation",
+        "Do not claim an integration is already deployed",
+        "Do not quote price, timeline, or delivery commitment without approved scope",
+        "No demo URL is assigned"
+      ],
+      "implementation_status": "discovery_only",
+      "demo_url": null,
+      "match_rule": "Use only when a real workflow gap is supported by evidence and neither current product adequately addresses it."
+    }
+  ]
+}
