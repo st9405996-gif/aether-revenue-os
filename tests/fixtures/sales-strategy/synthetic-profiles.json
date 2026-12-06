@@ -1,0 +1,68 @@
+{
+  "profiles": [
+    {
+      "id": "SYNTH-FWD-001",
+      "synthetic": true,
+      "business_model": "A fictional regional freight forwarder coordinating international air and ocean shipments for business customers.",
+      "evidence": [
+        {"claim": "The fictional company coordinates cross-border freight shipments.", "status": "verified_in_fixture", "source": "synthetic_fixture"},
+        {"claim": "Operations staff repeatedly respond to customer shipment-status questions.", "status": "verified_in_fixture", "source": "synthetic_fixture"}
+      ],
+      "expected_decision": "single_product",
+      "expected_product_ids": ["shipment_follow_up"]
+    },
+    {
+      "id": "SYNTH-IMP-002",
+      "synthetic": true,
+      "business_model": "A fictional importer of industrial components with recurring cross-border shipments.",
+      "evidence": [
+        {"claim": "The fictional importer receives recurring commercial invoices and packing lists.", "status": "verified_in_fixture", "source": "synthetic_fixture"},
+        {"claim": "Staff manually compare invoice and packing-list line items before internal handoff.", "status": "verified_in_fixture", "source": "synthetic_fixture"}
+      ],
+      "expected_decision": "single_product",
+      "expected_product_ids": ["document_intelligence"]
+    },
+    {
+      "id": "SYNTH-3PL-003",
+      "synthetic": true,
+      "business_model": "A fictional 3PL coordinating shipment status and trade-document intake across multiple customer accounts.",
+      "evidence": [
+        {"claim": "The fictional 3PL handles repeated shipment-status requests.", "status": "verified_in_fixture", "source": "synthetic_fixture"},
+        {"claim": "The fictional 3PL receives and reviews commercial invoices and packing lists.", "status": "verified_in_fixture", "source": "synthetic_fixture"}
+      ],
+      "expected_decision": "multiple_products",
+      "expected_product_ids": ["shipment_follow_up", "document_intelligence"]
+    },
+    {
+      "id": "SYNTH-DOM-004",
+      "synthetic": true,
+      "business_model": "A fictional domestic-only retailer with no cross-border trade or logistics service operation.",
+      "evidence": [
+        {"claim": "The fictional retailer sells only within its home country.", "status": "verified_in_fixture", "source": "synthetic_fixture"},
+        {"claim": "No trade-document or shipment-coordination workflow is present.", "status": "verified_in_fixture", "source": "synthetic_fixture"}
+      ],
+      "expected_decision": "no_fit",
+      "expected_product_ids": []
+    },
+    {
+      "id": "SYNTH-MFG-005",
+      "synthetic": true,
+      "business_model": "A fictional manufacturer with international customers, but no details about its shipment or document workflows.",
+      "evidence": [
+        {"claim": "The fictional manufacturer exports products.", "status": "verified_in_fixture", "source": "synthetic_fixture"}
+      ],
+      "expected_decision": "insufficient_evidence",
+      "expected_product_ids": []
+    },
+    {
+      "id": "SYNTH-CUST-006",
+      "synthetic": true,
+      "business_model": "A fictional customs-brokerage operations team has a recurring client inquiry-triage workflow not covered by the two preview products.",
+      "evidence": [
+        {"claim": "The fictional brokerage team receives repeated client inquiries that require routing to different operations owners.", "status": "verified_in_fixture", "source": "synthetic_fixture"}
+      ],
+      "expected_decision": "custom_solution_discovery",
+      "expected_product_ids": ["custom_workflow_discovery"]
+    }
+  ]
+}
