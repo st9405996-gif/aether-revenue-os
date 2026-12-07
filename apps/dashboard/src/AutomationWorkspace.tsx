@@ -93,7 +93,7 @@ export function AutomationWorkspace({role}:{role:Role}){
     try{
       const response=await fetch("/api/sending-controls",{method:"PUT",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({global_paused:next})});
       const data=await response.json() as {error?:string};if(!response.ok)throw new Error(data.error||"Could not update global pause.");
-      setPaused(next);setNotice(next?"Global sending pause is active.":"Database pause removed, but environment sending remains disabled.");await load();
+      setPaused(next);setNotice(next?"Global sending pause is active.":envSending?"Database pause removed. The environment flag is enabled; mailbox policy and other safeguards still apply.":"Database pause removed, but the environment flag still blocks outbound sending.");await load();
     }catch(e){setError(e instanceof Error?e.message:"Could not update global pause.");}
     finally{setBusy(false);}
   }
@@ -135,7 +135,7 @@ export function AutomationWorkspace({role}:{role:Role}){
     <section className="panel">
       <div className="section-head"><div><h3>Global sending control</h3><p className="muted-note">Both this pause and the environment send flag must permit sending. The environment flag is currently {envSending?"enabled":"disabled"}.</p></div><span className="tag">{paused?"Paused":"Database pause removed"}</span></div>
       <div className="form-actions"><button className="secondary-button" disabled={busy||paused} onClick={()=>void setPause(true)}>Pause all sending</button><button className="secondary-button" disabled={busy||!paused||role!=="owner"||!envSending} onClick={()=>void setPause(false)}>Remove pause</button></div>
-      <p className="muted-note">Outbound sending remains disabled while the environment flag is false. This dashboard cannot override that flag.</p>
+      <p className="muted-note">{envSending?"The environment send flag is enabled. The global pause is "+(paused?"active":"removed")+". Mailbox policy and other safeguards remain separate requirements; this status does not confirm delivery readiness.":"Outbound sending remains disabled because the environment send flag is false. This dashboard cannot override that flag."}</p>
     </section>
 
     <section className="panel">
