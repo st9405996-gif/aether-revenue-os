@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "name": "AETHER Revenue OS Market Source Registry",
+  "updated_at": "2026-12-07",
+  "active_markets": ["AE", "US", "GB"],
+  "inactive_markets": ["PK"],
+  "mode": "source_registry_only",
+  "collection": {
+    "automated_fetch_enabled": false,
+    "contact_harvesting_enabled": false,
+    "personal_email_collection_enabled": false,
+    "company_research_requires_authorized_context": true,
+    "review_required_before_any_external_use": true
+  },
+  "source_policy": {
+    "prefer_official_api_or_published_export": true,
+    "respect_source_terms_robots_rate_limits_and_access_controls": true,
+    "do_not_bypass_login_captcha_or_access_controls": true,
+    "preserve_source_url_and_retrieved_at": true,
+    "verify_company_status_before_qualification": true,
+    "directory_membership_is_not_proof_of_purchase_intent": true,
+    "do_not_infer_operational_pain_without_evidence": true
+  },
+  "markets": [
+    {
+      "country_code": "AE",
+      "country_name": "United Arab Emirates",
+      "enabled": true,
+      "priority": 1,
+      "sources": [
+        {
+          "id": "fiata_directory",
+          "name": "FIATA Members Directory",
+          "url": "https://fiata.org/directory",
+          "source_type": "industry_association_directory",
+          "relevance": ["freight_forwarders", "logistics_companies"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Check member location and current membership; directory presence does not establish buying intent."
+        },
+        {
+          "id": "nafl_membership",
+          "name": "National Association of Freight and Logistics",
+          "url": "https://nafl.ae/membership/",
+          "source_type": "industry_association",
+          "relevance": ["uae_freight_forwarders", "logistics_companies"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Verify member directory availability and permitted reuse before any collection."
+        },
+        {
+          "id": "iata_cargolink",
+          "name": "IATA CargoLink Directory",
+          "url": "https://www.iata.org/en/publications/directories/cargolink/directory/",
+          "source_type": "industry_directory",
+          "relevance": ["cargo_agents", "freight_forwarders", "cargo_logistics"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Check access conditions and geographic filters; avoid assuming all listings are UAE-based."
+        }
+      ]
+    },
+    {
+      "country_code": "US",
+      "country_name": "United States",
+      "enabled": true,
+      "priority": 2,
+      "sources": [
+        {
+          "id": "cbp_permitted_brokers",
+          "name": "US Customs and Border Protection Permitted Customs Broker Listing",
+          "url": "https://ace-accounts.cbp.gov/s/customs-broker-listing",
+          "source_type": "government_directory",
+          "relevance": ["customs_brokers"],
+          "access_method": "official_public_listing_review",
+          "status": "candidate",
+          "notes": "Verify current listing and permitted reuse. Do not assume a broker is a suitable buyer solely from listing status."
+        },
+        {
+          "id": "fiata_directory",
+          "name": "FIATA Members Directory",
+          "url": "https://fiata.org/directory",
+          "source_type": "industry_association_directory",
+          "relevance": ["freight_forwarders", "logistics_companies"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Filter for US location and verify current membership."
+        },
+        {
+          "id": "ncbfaa",
+          "name": "National Customs Brokers and Forwarders Association of America",
+          "url": "https://www.ncbfaa.org/",
+          "source_type": "industry_association",
+          "relevance": ["customs_brokers", "freight_forwarders"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Confirm whether a public member directory or approved member search is available."
+        },
+        {
+          "id": "iata_cargolink",
+          "name": "IATA CargoLink Directory",
+          "url": "https://www.iata.org/en/publications/directories/cargolink/directory/",
+          "source_type": "industry_directory",
+          "relevance": ["cargo_agents", "freight_forwarders", "cargo_logistics"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Check access conditions and geographic filters."
+        }
+      ]
+    },
+    {
+      "country_code": "GB",
+      "country_name": "United Kingdom",
+      "enabled": true,
+      "priority": 3,
+      "sources": [
+        {
+          "id": "hmrc_customs_agents",
+          "name": "HMRC List of Customs Agents and Fast Parcel Operators",
+          "url": "https://www.gov.uk/guidance/list-of-customs-agents-and-fast-parcel-operators",
+          "source_type": "government_directory",
+          "relevance": ["customs_agents", "fast_parcel_operators"],
+          "access_method": "official_public_page_review",
+          "status": "candidate",
+          "notes": "HMRC notes the list is not an endorsement or independent verification. Check the page's current disclaimer and update date."
+        },
+        {
+          "id": "fiata_directory",
+          "name": "FIATA Members Directory",
+          "url": "https://fiata.org/directory",
+          "source_type": "industry_association_directory",
+          "relevance": ["freight_forwarders", "logistics_companies"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Filter for UK location and verify current membership."
+        },
+        {
+          "id": "bifa",
+          "name": "British International Freight Association",
+          "url": "https://www.bifa.org/",
+          "source_type": "industry_association",
+          "relevance": ["freight_forwarders", "logistics_companies"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Confirm public member search availability and permitted reuse."
+        },
+        {
+          "id": "iata_cargolink",
+          "name": "IATA CargoLink Directory",
+          "url": "https://www.iata.org/en/publications/directories/cargolink/directory/",
+          "source_type": "industry_directory",
+          "relevance": ["cargo_agents", "freight_forwarders", "cargo_logistics"],
+          "access_method": "manual_review_or_official_export",
+          "status": "candidate",
+          "notes": "Check access conditions and geographic filters."
+        }
+      ]
+    }
+  ],
+  "qualification": {
+    "target_company_types": [
+      "independent_freight_forwarder",
+      "customs_broker_or_agent",
+      "nvocc",
+      "small_or_mid_size_logistics_operator",
+      "importer_exporter"
+    ],
+    "preferred_employee_range": "5-50_when_verifiable",
+    "required_evidence": [
+      "company_identity",
+      "country_or_operating_location",
+      "relevant_trade_or_logistics_service",
+      "source_url"
+    ],
+    "do_not_assume": [
+      "buying_intent",
+      "manual_work",
+      "shipment_volume",
+      "document_volume",
+      "software_stack",
+      "operational_pain"
+    ]
+  },
+  "output_contract": {
+    "company_record_fields": [
+      "company_name",
+      "country_code",
+      "website",
+      "public_company_contact_page",
+      "company_type",
+      "source_id",
+      "source_url",
+      "retrieved_at",
+      "verification_status",
+      "evidence_notes"
+    ],
+    "email_address_field": "omit_unless_user_provided_or_explicitly_published_for_business_contact",
+    "sales_strategy_outcomes": [
+      "single_product",
+      "multiple_products",
+      "custom_solution_discovery",
+      "insufficient_evidence",
+      "no_fit"
+    ],
+    "draft_mode": "internal_review_only",
+    "external_sending": "not_configured"
+  }
+}
